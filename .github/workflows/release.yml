@@ -1,0 +1,48 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - run: ./build.sh "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "eir $GITHUB_REF_NAME" --notes-file RELEASE.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+  install:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      EIR_VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os != 'Windows'
+        run: |
+          sh install.sh
+          "$HOME/.local/bin/eir" rule BR-DE-15
+          "$HOME/.local/bin/eir" convert example.json -o out.xml
+          "$HOME/.local/bin/eir" check out.xml
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          eir rule BR-DE-15
+          if ($LASTEXITCODE) { exit 1 }
+          eir convert example.json -o out.xml
+          if ($LASTEXITCODE) { exit 1 }
+          eir check *.xml
+          if ($LASTEXITCODE) { exit 1 }

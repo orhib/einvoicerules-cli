@@ -1,0 +1,187 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const broken = `{"profiles":[{"name":"XRechnung"}],"error_count":2,"warning_count":1,"findings":[
+{"rule":"BR-DE-15","severity":"error","title":"Reference missing\u001b[31m","fix":"Add it.","rule_url":"/rules/BR-DE-15"},
+{"rule":"BR-DE-15","severity":"error","title":"Reference missing\u001b[31m","fix":"Add it.","rule_url":"/rules/BR-DE-15"},
+{"rule":"BR-DE-21","severity":"warning","title":"Identifier","fix":"","rule_url":null}]}`
+
+func setup(t *testing.T) (dir string, calls *atomic.Int32) {
+	calls = &atomic.Int32{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		auth := r.Header.Get("Authorization")
+		if auth != "" && auth != "Bearer eir_good" {
+			w.WriteHeader(401)
+			io.WriteString(w, `{"error":"unauthorized","message":"Unknown API key."}`)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		switch {
+		case r.URL.Path == "/api/v1/usage":
+			io.WriteString(w, `{"plan":"free","used":3,"quota":100,"remaining":97}`)
+		case strings.HasPrefix(r.URL.Path, "/api/v1/rules/"):
+			fmt.Fprintf(w, `{"id":"BR-DE-15","slug":"BR-DE-15","title":"T-%s","summary":"S","fix":"F"}`, r.Header.Get("Accept-Language"))
+		case r.URL.Path == "/api/v1/convert" && strings.Contains(string(body), "bad"):
+			w.WriteHeader(422)
+			io.WriteString(w, `{"error":"invalid_request","message":"No match.","problems":[{"field":"number","message":"Field required"}]}`)
+		case r.URL.Path == "/api/v1/convert":
+			io.WriteString(w, `{"xml":"<Invoice/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
+		case strings.Contains(string(body), "limit"):
+			w.WriteHeader(429)
+			io.WriteString(w, `{"error":"limit_reached","message":"Limit reached."}`)
+		case strings.Contains(string(body), "broken"):
+			io.WriteString(w, broken)
+		case strings.Contains(string(body), "warn"):
+			io.WriteString(w, `{"profiles":[],"error_count":0,"warning_count":1,"findings":[{"rule":"W","severity":"warning","title":"W"}]}`)
+		case strings.Contains(string(body), "text"):
+			w.WriteHeader(422)
+			io.WriteString(w, `{"error":"invalid_input","message":"Not an invoice."}`)
+		default:
+			io.WriteString(w, `{"profiles":[{"name":"XRechnung"}],"error_count":0,"warning_count":0,"findings":[]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	dir = t.TempDir()
+	t.Setenv("EIR_API_URL", srv.URL)
+	t.Setenv("EIR_KEY", "")
+	t.Setenv("LC_ALL", "C")
+	for _, v := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(v, filepath.Join(dir, "home"))
+	}
+	for name, text := range map[string]string{"in/ok.xml": "fine", "in/sub/broken.PDF": "broken", "in/readme.txt": "text", "in/.git/x.xml": "fine", "warn.xml": "warn", "text.xml": "text", "limit.xml": "limit", "a.json": "{}", "bad.json": "bad"} {
+		p := filepath.Join(dir, name)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(text), 0o644)
+	}
+	return dir, calls
+}
+
+func eir(t *testing.T, want int, stdin string, args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if got := run(args, strings.NewReader(stdin), &out, &out); got != want {
+		t.Fatalf("eir %v: exit %d, want %d\n%s", args, got, want, out.String())
+	}
+	return out.String()
+}
+
+func has(t *testing.T, s string, parts ...string) {
+	t.Helper()
+	for _, p := range parts {
+		if !strings.Contains(s, p) {
+			t.Fatalf("%q is missing in:\n%s", p, s)
+		}
+	}
+}
+
+func TestCheck(t *testing.T) {
+	dir, calls := setup(t)
+	f := func(n string) string { return filepath.Join(dir, n) }
+	has(t, eir(t, 0, "", "check", f("in/ok.xml")), "no errors")
+	out := eir(t, 1, "", "check", f("in"))
+	has(t, out, "2 errors", "1 warning", "(2 places)", "Fix: Add it.", "/rules/BR-DE-15", "2 files: 1 without errors, 1 with errors")
+	if strings.Contains(out, "\x1b") {
+		t.Fatal("control characters reached the terminal")
+	}
+	has(t, eir(t, 1, "", "check", f("in/*/*.PDF")), "2 errors")
+	eir(t, 0, "", "check", f("warn.xml"))
+	eir(t, 1, "", "check", "--strict", f("warn.xml"))
+	eir(t, 1, "", "check", f("warn.xml"), "--strict")
+	has(t, eir(t, 2, "", "check", f("text.xml"), f("in/ok.xml")), "Not an invoice.", "1 not checked")
+	has(t, eir(t, 1, "", "check", "--json", f("in")), `"file"`, `"error_count": 2`)
+	has(t, eir(t, 1, "", "check", "--lang", "de", f("in")), "2 Fehler", "Behebung:")
+	eir(t, 2, "", "check", f("nope.xml"))
+	eir(t, 2, "", "check")
+	calls.Store(0)
+	args := []string{"check"}
+	for range 10 {
+		args = append(args, f("limit.xml"), f("in/ok.xml"))
+	}
+	for i := range 20 {
+		p := f(fmt.Sprintf("many%d.xml", i))
+		os.WriteFile(p, []byte("limit"), 0o644)
+		args = append(args, p)
+	}
+	has(t, eir(t, 2, "", args...), "Limit reached.", "were not checked")
+	if calls.Load() > 6 {
+		t.Fatalf("%d calls after the limit was reached", calls.Load())
+	}
+}
+
+func TestConvert(t *testing.T) {
+	dir, _ := setup(t)
+	in := filepath.Join(dir, "a.json")
+	has(t, eir(t, 0, "", "convert", in), "a.xml", "amount due 11.90")
+	b, _ := os.ReadFile(filepath.Join(dir, "a.xml"))
+	if string(b) != "<Invoice/>" {
+		t.Fatalf("wrote %q", b)
+	}
+	has(t, eir(t, 2, "", "convert", in), "already exists")
+	eir(t, 0, "", "convert", in, "--force")
+	eir(t, 0, "", "convert", in, "-o", filepath.Join(dir, "b.xml"))
+	if out := eir(t, 0, "{}", "convert", "-"); out != "<Invoice/>" {
+		t.Fatalf("standard output: %q", out)
+	}
+	has(t, eir(t, 1, "", "convert", filepath.Join(dir, "bad.json")), "number: Field required")
+	if _, err := os.Stat(filepath.Join(dir, "bad.xml")); err == nil {
+		t.Fatal("wrote a file for a failed conversion")
+	}
+}
+
+func TestKey(t *testing.T) {
+	setup(t)
+	has(t, eir(t, 2, "", "usage"), "eir login")
+	has(t, eir(t, 2, "eir_wrong\n", "login"), "Unknown API key")
+	has(t, eir(t, 2, "", "usage"), "eir login")
+	has(t, eir(t, 0, "eir_good\n", "login"), "97 of 100")
+	path, _ := keyPath()
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
+		t.Fatalf("key file: %v %v", info, err)
+	}
+	has(t, eir(t, 0, "", "usage"), "3 of 100", "97 left")
+	t.Setenv("EIR_KEY", "eir_other")
+	eir(t, 2, "", "usage")
+	t.Setenv("EIR_KEY", "")
+	eir(t, 0, "", "logout")
+	eir(t, 0, "", "logout")
+	eir(t, 2, "", "usage")
+}
+
+func TestOther(t *testing.T) {
+	setup(t)
+	has(t, eir(t, 0, "", "rule", "br-de-15"), "T-en", "/rules/BR-DE-15")
+	has(t, eir(t, 0, "", "rule", "BR-DE-15", "--lang=de"), "T-de", "/de/rules/BR-DE-15")
+	t.Setenv("LC_ALL", "de_AT.UTF-8")
+	has(t, eir(t, 0, "", "rule", "BR-DE-15"), "T-de")
+	has(t, eir(t, 0, ""), "Usage:")
+	has(t, eir(t, 0, "", "--help"), "Usage:")
+	has(t, eir(t, 0, "", "--version"), "eir dev")
+	has(t, eir(t, 2, "", "nope"), "Unknown command")
+	eir(t, 2, "", "check", "--nope", "x")
+	eir(t, 2, "", "rule", "X", "--lang", "fr")
+	t.Setenv("EIR_API_URL", "http://127.0.0.1:1")
+	has(t, eir(t, 2, "", "rule", "X"), "No connection")
+}
+
+func TestGermanKeepsPlaceholders(t *testing.T) {
+	re := regexp.MustCompile(`%[sd]`)
+	for en, de := range german {
+		if a, b := re.FindAllString(en, -1), re.FindAllString(de, -1); strings.Join(a, "") != strings.Join(b, "") {
+			t.Errorf("%q: %v and %v", en, a, b)
+		}
+	}
+}

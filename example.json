@@ -1,0 +1,57 @@
+{
+  "format": "xrechnung",
+  "number": "2026-0042",
+  "issue_date": "2026-12-24",
+  "due_date": "2027-01-23",
+  "buyer_reference": "04011000-12345-34",
+  "seller": {
+    "name": "Muster Software GmbH",
+    "vat_id": "DE123456789",
+    "address": {
+      "street": "Hauptstraße 1",
+      "city": "Berlin",
+      "postcode": "10115",
+      "country": "DE"
+    },
+    "contact": {
+      "name": "Erika Muster",
+      "phone": "+49 30 1234567",
+      "email": "billing@example.com"
+    }
+  },
+  "buyer": {
+    "name": "Stadt Beispielhausen",
+    "address": {
+      "street": "Rathausplatz 2",
+      "city": "Beispielhausen",
+      "postcode": "12345",
+      "country": "DE"
+    },
+    "contact": {
+      "email": "rechnung@example.org"
+    }
+  },
+  "delivery": {
+    "date": "2026-12-20"
+  },
+  "payment": {
+    "iban": "DE75512108001245126199",
+    "reference": "2026-0042"
+  },
+  "lines": [
+    {
+      "name": "Consulting",
+      "quantity": 8,
+      "unit": "HUR",
+      "unit_price": 95,
+      "vat_rate": 19
+    },
+    {
+      "name": "Handbook",
+      "quantity": 3,
+      "unit": "C62",
+      "unit_price": 24.9,
+      "vat_rate": 7
+    }
+  ]
+}

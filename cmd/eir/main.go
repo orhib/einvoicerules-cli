@@ -1,0 +1,473 @@
+// eir checks and creates e-invoices from the command line with the einvoicerules.com API.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"golang.org/x/term"
+)
+
+var version = "dev"
+
+// Exit codes.
+const (
+	exitOK      = 0
+	exitInvalid = 1 // an invoice has errors
+	exitFailed  = 2 // something could not be checked, or the command was wrong
+)
+
+const usage = `eir checks and creates e-invoices: XRechnung, ZUGFeRD, Factur-X, Peppol BIS and EN 16931.
+
+Usage:
+  eir check <file or folder>...        check invoices (XML or PDF)
+  eir convert <invoice.json>           create an XRechnung or Peppol invoice from JSON
+  eir rule <rule ID>                   explain a rule, such as BR-DE-15
+  eir login                            save your API key on this computer
+  eir logout                           remove the saved API key
+  eir usage                            show how many documents you have left
+  eir version
+
+Options:
+  --lang en|de      language of the explanations (default: your system language, else English)
+  --json            print the API's answer as JSON (check, convert, rule, usage)
+  --strict          check: treat warnings as errors
+  -o <file>         convert: where to write the XML, or - for standard output
+  --force           convert: overwrite an existing file
+
+Exit codes: 0 no errors, 1 an invoice has errors, 2 something could not be checked.
+
+Files are sent to einvoicerules.com, checked in memory and not stored.
+Without an API key you can check 20 files an hour. Get a free key: https://einvoicerules.com/account
+Docs: https://einvoicerules.com/tools
+`
+
+type app struct {
+	api            *client
+	in             io.Reader
+	out, err       io.Writer
+	colour         bool
+	asJSON, strict bool
+	force          bool
+	output         string
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(args []string, in io.Reader, out, errOut io.Writer) int {
+	a := &app{in: in, out: out, err: errOut, colour: useColour(out)}
+	lang := ""
+	fs := flag.NewFlagSet("eir", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&lang, "lang", "", "")
+	fs.BoolVar(&a.asJSON, "json", false, "")
+	fs.BoolVar(&a.strict, "strict", false, "")
+	fs.BoolVar(&a.force, "force", false, "")
+	fs.StringVar(&a.output, "o", "", "")
+	showVersion := fs.Bool("version", false, "")
+
+	// Go's flag package stops at the first argument, so parse around the arguments.
+	var words []string
+	for rest := args; ; {
+		if err := fs.Parse(rest); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprint(out, usage)
+				return exitOK
+			}
+			return a.fail("%v. Run \"eir help\" to see all options.", err)
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		if consumed := len(rest) - fs.NArg(); consumed > 0 && rest[consumed-1] == "--" {
+			words = append(words, fs.Args()...)
+			break
+		}
+		words = append(words, fs.Arg(0))
+		rest = fs.Args()[1:]
+	}
+	if *showVersion {
+		words = []string{"version"}
+	}
+	if len(words) == 0 {
+		fmt.Fprint(out, usage)
+		return exitOK
+	}
+	if lang == "" {
+		lang = systemLang()
+	}
+	if lang != "en" && lang != "de" {
+		return a.fail("--lang can be en or de.")
+	}
+	key, err := loadKey()
+	if err != nil {
+		return a.fail("The saved API key can't be read: %v", err)
+	}
+	a.api = newClient(key, lang)
+
+	cmd, rest := words[0], words[1:]
+	switch cmd {
+	case "check":
+		return a.check(rest)
+	case "convert":
+		return a.convert(rest)
+	case "rule":
+		return a.rule(rest)
+	case "login":
+		return a.login()
+	case "logout":
+		return a.logout()
+	case "usage":
+		return a.usage()
+	case "version":
+		fmt.Fprintln(out, "eir", version)
+		return exitOK
+	case "help":
+		fmt.Fprint(out, usage)
+		return exitOK
+	}
+	if _, err := os.Stat(cmd); err == nil {
+		return a.fail("Did you mean \"eir check %s\"?", clean(cmd))
+	}
+	return a.fail("Unknown command %q. Run \"eir help\" to see all commands.", cmd)
+}
+
+func (a *app) fail(format string, v ...any) int {
+	fmt.Fprintf(a.err, format+"\n", v...)
+	return exitFailed
+}
+
+type result struct {
+	File   string          `json:"file"`
+	Report json.RawMessage `json:"report,omitempty"`
+	Error  string          `json:"error,omitempty"`
+	report *report
+	fatal  bool
+}
+
+func (a *app) check(paths []string) int {
+	if len(paths) == 0 {
+		return a.fail("Which files? For example: eir check invoice.xml")
+	}
+	files, err := expand(paths)
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	if len(files) == 0 {
+		return a.fail("No XML or PDF files found.")
+	}
+
+	results := make([]result, len(files))
+	done := make([]chan struct{}, len(files))
+	for i := range done {
+		done[i] = make(chan struct{})
+	}
+	var mu sync.Mutex
+	stopped := ""
+	next := make(chan int)
+	for range min(3, len(files)) {
+		go func() {
+			for i := range next {
+				mu.Lock()
+				reason := stopped
+				mu.Unlock()
+				if reason != "" { // the key is wrong or the limit is reached: don't send the rest
+					results[i] = result{File: files[i], Error: reason, fatal: true}
+				} else {
+					results[i] = a.checkFile(files[i])
+					if results[i].fatal {
+						mu.Lock()
+						stopped = results[i].Error
+						mu.Unlock()
+					}
+				}
+				close(done[i])
+			}
+		}()
+	}
+	go func() {
+		for i := range files {
+			next <- i
+		}
+		close(next)
+	}()
+
+	valid, invalid, failed := 0, 0, 0
+	for i := range files {
+		<-done[i]
+		r := results[i]
+		switch {
+		case r.report == nil:
+			failed++
+		case r.report.ErrorCount > 0 || a.strict && r.report.WarningCount > 0:
+			invalid++
+		default:
+			valid++
+		}
+		if a.asJSON {
+			continue
+		}
+		if r.fatal {
+			fmt.Fprintln(a.err, a.red(clean(r.Error)))
+			fmt.Fprintf(a.err, a.t("%d of %d files were not checked.")+"\n", len(files)-i, len(files))
+			return exitFailed
+		}
+		a.printResult(r)
+	}
+	if a.asJSON {
+		if code := a.printJSON(results); code != exitOK {
+			return code
+		}
+	} else if len(files) > 1 {
+		fmt.Fprintf(a.out, a.t("%d files: %d without errors, %d with errors, %d not checked")+"\n", len(files), valid, invalid, failed)
+	}
+	switch {
+	case failed > 0:
+		return exitFailed
+	case invalid > 0:
+		return exitInvalid
+	}
+	return exitOK
+}
+
+func (a *app) checkFile(path string) result {
+	r := result{File: path}
+	raw, rep, err := a.api.validate(path)
+	if err != nil {
+		r.Error = err.Error()
+		var e *apiError
+		if errors.As(err, &e) {
+			r.fatal = e.Status == 401 || e.Status == 429
+		} else {
+			var n *networkError
+			r.fatal = errors.As(err, &n)
+		}
+		return r
+	}
+	r.Report, r.report = raw, rep
+	return r
+}
+
+func (a *app) printResult(r result) {
+	name := clean(r.File)
+	if r.report == nil {
+		fmt.Fprintf(a.out, "%s %s\n    %s\n", a.red("?"), a.bold(name), clean(r.Error))
+		return
+	}
+	rep := r.report
+	names := make([]string, len(rep.Profiles))
+	for i, p := range rep.Profiles {
+		names[i] = clean(p.Name)
+	}
+	mark, verdict := a.green("✓"), a.green(a.t("no errors"))
+	if rep.ErrorCount > 0 {
+		mark, verdict = a.red("✗"), a.red(a.count(rep.ErrorCount, "%d error", "%d errors"))
+	}
+	if rep.WarningCount > 0 {
+		verdict += ", " + a.yellow(a.count(rep.WarningCount, "%d warning", "%d warnings"))
+	}
+	fmt.Fprintf(a.out, "%s %s: %s  %s\n", mark, a.bold(name), verdict, a.dim(strings.Join(names, ", ")))
+	a.printFindings(rep.Findings)
+}
+
+// printFindings shows each rule once, with the number of places it was found in.
+func (a *app) printFindings(findings []finding) {
+	places := map[string]int{}
+	for _, f := range findings {
+		places[f.Rule+f.Title]++
+	}
+	for _, f := range findings {
+		n := places[f.Rule+f.Title]
+		if n == 0 {
+			continue
+		}
+		places[f.Rule+f.Title] = 0
+		id := a.red(clean(f.Rule))
+		if f.Severity == "warning" {
+			id = a.yellow(clean(f.Rule))
+		}
+		title := clean(f.Title)
+		if n > 1 {
+			title += a.dim(fmt.Sprintf(" "+a.t("(%d places)"), n))
+		}
+		fmt.Fprintf(a.out, "\n    %s  %s\n", id, title)
+		if f.Fix != "" {
+			a.wrap(a.t("Fix:")+" "+clean(f.Fix), "      ")
+		}
+		if f.Field != "" {
+			fmt.Fprintf(a.out, "      %s %s\n", a.t("JSON field:"), clean(f.Field))
+		}
+		if f.RuleURL != "" {
+			fmt.Fprintf(a.out, "      %s\n", a.dim(a.api.base+clean(f.RuleURL)))
+		}
+	}
+	if len(findings) > 0 {
+		fmt.Fprintln(a.out)
+	}
+}
+
+func (a *app) convert(args []string) int {
+	if len(args) != 1 {
+		return a.fail("Which file? For example: eir convert invoice.json")
+	}
+	var data []byte
+	var err error
+	if args[0] == "-" {
+		data, err = io.ReadAll(a.in)
+	} else {
+		data, err = os.ReadFile(args[0])
+	}
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	target := a.output
+	if target == "" {
+		target = "-"
+		if args[0] != "-" {
+			target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + ".xml"
+		}
+	}
+	if target != "-" && !a.force && !a.asJSON { // before the call, so it doesn't use up a document
+		if _, err := os.Stat(target); err == nil {
+			return a.fail(a.t("%s already exists. Use --force to overwrite it, or -o to choose another name."), clean(target))
+		}
+	}
+	raw, res, err := a.api.convert(data)
+	if err != nil {
+		var e *apiError
+		if !errors.As(err, &e) {
+			return a.fail("%v", err)
+		}
+		if a.asJSON && len(e.Raw) > 0 {
+			a.printRaw(e.Raw)
+		} else {
+			fmt.Fprintln(a.err, a.red(clean(e.Message)))
+			for _, p := range e.Problems {
+				fmt.Fprintf(a.err, "    %s: %s\n", a.bold(clean(p.Field)), clean(p.Message))
+			}
+			a.out = a.err
+			a.printFindings(e.Findings)
+		}
+		if e.Status == 422 {
+			return exitInvalid
+		}
+		return exitFailed
+	}
+	if a.asJSON {
+		return a.printRaw(raw)
+	}
+	if target == "-" {
+		if _, err := io.WriteString(a.out, res.XML); err != nil {
+			return a.fail("%v", err)
+		}
+		return exitOK
+	}
+	if err := os.WriteFile(target, []byte(res.XML), 0o644); err != nil {
+		return a.fail("%v", err)
+	}
+	fmt.Fprintf(a.out, "%s %s\n    %s\n", a.green("✓"), a.bold(clean(target)),
+		fmt.Sprintf(a.t("Net %s, VAT %s, amount due %s"), clean(res.Totals.Net), clean(res.Totals.VAT), clean(res.Totals.Due)))
+	a.printFindings(res.Warnings)
+	return exitOK
+}
+
+func (a *app) rule(args []string) int {
+	if len(args) != 1 {
+		return a.fail("Which rule? For example: eir rule BR-DE-15")
+	}
+	raw, r, err := a.api.rule(strings.ToUpper(args[0]))
+	if err != nil {
+		return a.fail("%s", clean(err.Error()))
+	}
+	if a.asJSON {
+		return a.printRaw(raw)
+	}
+	fmt.Fprintf(a.out, "%s  %s\n\n", a.bold(clean(r.ID)), clean(r.Title))
+	a.wrap(clean(r.Summary), "")
+	if r.Fix != "" {
+		fmt.Fprintln(a.out)
+		a.wrap(a.t("Fix:")+" "+clean(r.Fix), "")
+	}
+	page := "/rules/"
+	if a.api.lang == "de" && !r.English {
+		page = "/de/rules/"
+	}
+	fmt.Fprintf(a.out, "\n%s\n", a.dim(a.api.base+page+clean(r.Slug)))
+	return exitOK
+}
+
+func (a *app) login() int {
+	fmt.Fprintf(a.err, a.t("Get a free key at %s/account, then paste it here.")+"\n"+a.t("API key (not shown while you paste): "), a.api.base)
+	var key string
+	if f, ok := a.in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		b, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(a.err)
+		if err != nil {
+			return a.fail("%v", err)
+		}
+		key = string(b)
+	} else {
+		key, _ = bufio.NewReader(a.in).ReadString('\n')
+		fmt.Fprintln(a.err)
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return a.fail("%s", a.t("No key entered."))
+	}
+	a.api.key = key
+	_, u, err := a.api.usage()
+	if err != nil {
+		return a.fail("%s", clean(err.Error()))
+	}
+	path, err := saveKey(key)
+	if err != nil {
+		return a.fail("%v", err)
+	}
+	fmt.Fprintf(a.out, a.t("Key saved in %s. You have %d of %d documents left this month.")+"\n", path, u.Remaining, u.Quota)
+	return exitOK
+}
+
+func (a *app) logout() int {
+	if err := deleteKey(); err != nil {
+		return a.fail("%v", err)
+	}
+	fmt.Fprintln(a.out, a.t("The saved key is removed from this computer."))
+	return exitOK
+}
+
+func (a *app) usage() int {
+	if a.api.key == "" {
+		return a.fail("%s", a.t("No API key saved. Run \"eir login\" first."))
+	}
+	raw, u, err := a.api.usage()
+	if err != nil {
+		return a.fail("%s", clean(err.Error()))
+	}
+	if a.asJSON {
+		return a.printRaw(raw)
+	}
+	fmt.Fprintf(a.out, a.t("Plan %s: %d of %d documents used this month, %d left.")+"\n", clean(u.Plan), u.Used, u.Quota, u.Remaining)
+	return exitOK
+}
+
+func (a *app) printJSON(v any) int {
+	enc := json.NewEncoder(a.out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return a.fail("%v", err)
+	}
+	return exitOK
+}
+
+func (a *app) printRaw(raw json.RawMessage) int { return a.printJSON(raw) }
