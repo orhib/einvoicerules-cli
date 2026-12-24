@@ -29,7 +29,7 @@ const usage = `eir checks and creates e-invoices: XRechnung, ZUGFeRD, Factur-X, 
 
 Usage:
   eir check <file or folder>...        check invoices (XML or PDF)
-  eir convert <invoice.json>           create an XRechnung or Peppol invoice from JSON
+  eir convert <invoice.json>           create an XRechnung, Peppol or ZUGFeRD (PDF) invoice
   eir rule <rule ID>                   explain a rule, such as BR-DE-15
   eir login                            save your API key on this computer
   eir logout                           remove the saved API key
@@ -40,7 +40,7 @@ Options:
   --lang en|de      language of the explanations (default: your system language, else English)
   --json            print the API's answer as JSON (check, convert, rule, usage)
   --strict          check: treat warnings as errors
-  -o <file>         convert: where to write the XML, or - for standard output
+  -o <file>         convert: where to write the file, or - for standard output
   --force           convert: overwrite an existing file
 
 Exit codes: 0 no errors, 1 an invoice has errors, 2 something could not be checked.
@@ -334,7 +334,12 @@ func (a *app) convert(args []string) int {
 	if target == "" {
 		target = "-"
 		if args[0] != "-" {
-			target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + ".xml"
+			ext := ".xml"
+			var in struct{ Format string }
+			if json.Unmarshal(data, &in) == nil && in.Format == "zugferd" {
+				ext = ".pdf"
+			}
+			target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + ext
 		}
 	}
 	if target != "-" && !a.force && !a.asJSON { // before the call, so it doesn't use up a document
@@ -366,13 +371,17 @@ func (a *app) convert(args []string) int {
 	if a.asJSON {
 		return a.printRaw(raw)
 	}
+	file := []byte(res.XML)
+	if len(res.PDF) > 0 && !strings.EqualFold(filepath.Ext(target), ".xml") {
+		file = res.PDF
+	}
 	if target == "-" {
-		if _, err := io.WriteString(a.out, res.XML); err != nil {
+		if _, err := a.out.Write(file); err != nil {
 			return a.fail("%v", err)
 		}
 		return exitOK
 	}
-	if err := os.WriteFile(target, []byte(res.XML), 0o644); err != nil {
+	if err := os.WriteFile(target, file, 0o644); err != nil {
 		return a.fail("%v", err)
 	}
 	fmt.Fprintf(a.out, "%s %s\n    %s\n", a.green("✓"), a.bold(clean(target)),

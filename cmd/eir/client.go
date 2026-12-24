@@ -41,6 +41,7 @@ type report struct {
 
 type converted struct {
 	XML    string `json:"xml"`
+	PDF    []byte `json:"pdf"` // base64 in the answer; only for the format zugferd
 	Totals struct {
 		Net string `json:"net"`
 		VAT string `json:"vat"`

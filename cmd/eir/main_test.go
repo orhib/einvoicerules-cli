@@ -38,6 +38,8 @@ func setup(t *testing.T) (dir string, calls *atomic.Int32) {
 		case r.URL.Path == "/api/v1/convert" && strings.Contains(string(body), "bad"):
 			w.WriteHeader(422)
 			io.WriteString(w, `{"error":"invalid_request","message":"No match.","problems":[{"field":"number","message":"Field required"}]}`)
+		case r.URL.Path == "/api/v1/convert" && strings.Contains(string(body), "zugferd"):
+			io.WriteString(w, `{"xml":"<CII/>","pdf":"JVBERg==","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case r.URL.Path == "/api/v1/convert":
 			io.WriteString(w, `{"xml":"<Invoice/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case strings.Contains(string(body), "limit"):
@@ -131,6 +133,15 @@ func TestConvert(t *testing.T) {
 		t.Fatalf("wrote %q", b)
 	}
 	has(t, eir(t, 2, "", "convert", in), "already exists")
+	z := filepath.Join(dir, "z.json")
+	os.WriteFile(z, []byte(`{"format": "zugferd"}`), 0o644)
+	has(t, eir(t, 0, "", "convert", z), "z.pdf")
+	eir(t, 0, "", "convert", z, "-o", filepath.Join(dir, "z.xml"))
+	for name, want := range map[string]string{"z.pdf": "%PDF", "z.xml": "<CII/>"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, name)); string(b) != want {
+			t.Fatalf("%s: %q", name, b)
+		}
+	}
 	eir(t, 0, "", "convert", in, "--force")
 	eir(t, 0, "", "convert", in, "-o", filepath.Join(dir, "b.xml"))
 	if out := eir(t, 0, "{}", "convert", "-"); out != "<Invoice/>" {
