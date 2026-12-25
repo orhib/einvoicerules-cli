@@ -72,7 +72,7 @@ The file is read, written in the new format (`xrechnung`, `peppol`, `zugferd` or
 
 ## API key
 
-Without a key you can make 20 calls an hour. A [free key](https://einvoicerules.com/account) gives you 50 created invoices and 1,000 checks a month.
+Without a key you can make a few calls a day to try it. A [free key](https://einvoicerules.com/account) gives you 50 created invoices and 1,000 checks a month.
 
 ```sh
 eir login     # saves the key in your user folder

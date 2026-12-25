@@ -51,7 +51,7 @@ Options:
 Exit codes: 0 no errors, 1 an invoice has errors, 2 something could not be checked.
 
 Files are sent to einvoicerules.com, checked in memory and not stored.
-Without an API key you can check 20 files an hour. Get a free key: https://einvoicerules.com/account
+Without an API key you can check a few files a day. Get a free key: https://einvoicerules.com/account
 Docs: https://einvoicerules.com/tools
 `
 
