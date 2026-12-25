@@ -50,6 +50,11 @@ type converted struct {
 	Warnings []finding `json:"warnings"`
 }
 
+type readResult struct {
+	Invoice      json.RawMessage `json:"invoice"`
+	NotReadCount int             `json:"not_read_count"`
+}
+
 type ruleInfo struct {
 	ID      string `json:"id"`
 	Slug    string `json:"slug"`
@@ -97,12 +102,24 @@ func newClient(key, lang string) *client {
 }
 
 func (c *client) call(method, path, contentType string, body io.Reader, into any) (json.RawMessage, error) {
+	data, err := c.do(method, path, contentType, "application/json", body)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, into); err != nil {
+		return nil, fmt.Errorf("the API's answer can't be read: %w", err)
+	}
+	return data, nil
+}
+
+// do sends one request and returns the body of a 200 answer as it is.
+func (c *client) do(method, path, contentType, accept string, body io.Reader) ([]byte, error) {
 	req, err := http.NewRequest(method, c.base+path, body)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "eir/"+version)
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", c.lang)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
@@ -130,35 +147,80 @@ func (c *client) call(method, path, contentType string, body io.Reader, into any
 		}
 		return nil, e
 	}
-	if err := json.Unmarshal(data, into); err != nil {
-		return nil, fmt.Errorf("the API's answer can't be read: %w", err)
-	}
 	return data, nil
 }
 
-func (c *client) validate(path string) (json.RawMessage, *report, error) {
+// fileForm puts a file of up to 10 MB and extra fields into a form.
+func fileForm(path string, fields map[string]string) (*bytes.Buffer, string, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, "", err
 	}
 	if info.Size() > maxFile {
-		return nil, nil, fmt.Errorf("the file is larger than 10 MB")
+		return nil, "", fmt.Errorf("the file is larger than 10 MB")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, "", err
 	}
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
+	body := &bytes.Buffer{}
+	form := multipart.NewWriter(body)
 	part, err := form.CreateFormFile("file", filepath.Base(path))
+	if err != nil {
+		return nil, "", err
+	}
+	part.Write(data)
+	for k, v := range fields {
+		form.WriteField(k, v)
+	}
+	form.Close()
+	return body, form.FormDataContentType(), nil
+}
+
+// validate checks a file, with the rules of today or of the day rulesAt (YYYY-MM-DD).
+func (c *client) validate(path, rulesAt string) (json.RawMessage, *report, error) {
+	body, kind, err := fileForm(path, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	part.Write(data)
-	form.Close()
+	target := "/api/v1/validate"
+	if rulesAt != "" {
+		target += "?rules_at=" + url.QueryEscape(rulesAt)
+	}
 	rep := &report{}
-	raw, err := c.call("POST", "/api/v1/validate", form.FormDataContentType(), &body, rep)
+	raw, err := c.call("POST", target, kind, body, rep)
 	return raw, rep, err
+}
+
+// read returns the data of an e-invoice as JSON.
+func (c *client) read(path string) (json.RawMessage, *readResult, error) {
+	body, kind, err := fileForm(path, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	res := &readResult{}
+	raw, err := c.call("POST", "/api/v1/read", kind, body, res)
+	return raw, res, err
+}
+
+// readPDF returns a readable page of an e-invoice as PDF.
+func (c *client) readPDF(path string) ([]byte, error) {
+	body, kind, err := fileForm(path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.do("POST", "/api/v1/read", kind, "application/pdf", body)
+}
+
+// convertFile turns an existing e-invoice into another format.
+func (c *client) convertFile(path, format string) (json.RawMessage, *converted, error) {
+	body, kind, err := fileForm(path, map[string]string{"format": format})
+	if err != nil {
+		return nil, nil, err
+	}
+	res := &converted{}
+	raw, err := c.call("POST", "/api/v1/convert", kind, body, res)
+	return raw, res, err
 }
 
 func (c *client) convert(data []byte) (json.RawMessage, *converted, error) {

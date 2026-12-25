@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,11 +26,13 @@ const (
 	exitFailed  = 2 // something could not be checked, or the command was wrong
 )
 
-const usage = `eir checks and creates e-invoices: XRechnung, ZUGFeRD, Factur-X, Peppol BIS and EN 16931.
+const usage = `eir checks, reads and creates e-invoices: XRechnung, ZUGFeRD, Factur-X, Peppol BIS, EN 16931 and KSeF FA(3).
 
 Usage:
   eir check <file or folder>...        check invoices (XML or PDF)
-  eir convert <invoice.json>           create an XRechnung, Peppol or ZUGFeRD (PDF) invoice
+  eir read <invoice.xml or .pdf>       print the invoice data as JSON, or save a readable PDF with -o file.pdf
+  eir convert <invoice.json>           create an XRechnung, Peppol, KSeF or ZUGFeRD (PDF) invoice
+  eir convert <invoice.xml> --to <f>   turn an e-invoice into another format: xrechnung, peppol, zugferd or ksef
   eir rule <rule ID>                   explain a rule, such as BR-DE-15
   eir login                            save your API key on this computer
   eir logout                           remove the saved API key
@@ -41,8 +44,9 @@ Options:
                     else English)
   --json            print the API's answer as JSON (check, convert, rule, usage)
   --strict          check: treat warnings as errors
-  -o <file>         convert: where to write the file, or - for standard output
-  --force           convert: overwrite an existing file
+  --rules-at <day>  check: use the rules in force on that day (YYYY-MM-DD, up to two years ahead)
+  -o <file>         read, convert: where to write the file, or - for standard output
+  --force           read, convert: overwrite an existing file
 
 Exit codes: 0 no errors, 1 an invoice has errors, 2 something could not be checked.
 
@@ -59,6 +63,7 @@ type app struct {
 	asJSON, strict bool
 	force          bool
 	output         string
+	rulesAt, to    string
 }
 
 func main() {
@@ -75,6 +80,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	fs.BoolVar(&a.strict, "strict", false, "")
 	fs.BoolVar(&a.force, "force", false, "")
 	fs.StringVar(&a.output, "o", "", "")
+	fs.StringVar(&a.rulesAt, "rules-at", "", "")
+	fs.StringVar(&a.to, "to", "", "")
 	showVersion := fs.Bool("version", false, "")
 
 	// Go's flag package stops at the first argument, so parse around the arguments.
@@ -120,6 +127,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	switch cmd {
 	case "check":
 		return a.check(rest)
+	case "read":
+		return a.read(rest)
 	case "convert":
 		return a.convert(rest)
 	case "rule":
@@ -243,7 +252,7 @@ func (a *app) check(paths []string) int {
 
 func (a *app) checkFile(path string) result {
 	r := result{File: path}
-	raw, rep, err := a.api.validate(path)
+	raw, rep, err := a.api.validate(path, a.rulesAt)
 	if err != nil {
 		r.Error = err.Error()
 		var e *apiError
@@ -331,16 +340,22 @@ func (a *app) convert(args []string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
+	if a.to != "" && args[0] == "-" {
+		return a.fail("--to needs a file. For example: eir convert invoice.xml --to zugferd")
+	}
 	target := a.output
 	if target == "" {
 		target = "-"
 		if args[0] != "-" {
 			ext := ".xml"
 			var in struct{ Format string }
-			if json.Unmarshal(data, &in) == nil && in.Format == "zugferd" {
+			if a.to == "zugferd" || (a.to == "" && json.Unmarshal(data, &in) == nil && in.Format == "zugferd") {
 				ext = ".pdf"
 			}
 			target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + ext
+			if target == args[0] { // invoice.xml into another XML format: invoice.peppol.xml
+				target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + "." + a.to + ext
+			}
 		}
 	}
 	if target != "-" && !a.force && !a.asJSON { // before the call, so it doesn't use up a document
@@ -348,7 +363,13 @@ func (a *app) convert(args []string) int {
 			return a.fail(a.t("%s already exists. Use --force to overwrite it, or -o to choose another name."), clean(target))
 		}
 	}
-	raw, res, err := a.api.convert(data)
+	var raw json.RawMessage
+	var res *converted
+	if a.to != "" {
+		raw, res, err = a.api.convertFile(args[0], a.to)
+	} else {
+		raw, res, err = a.api.convert(data)
+	}
 	if err != nil {
 		var e *apiError
 		if !errors.As(err, &e) {
@@ -388,6 +409,67 @@ func (a *app) convert(args []string) int {
 	fmt.Fprintf(a.out, "%s %s\n    %s\n", a.green("✓"), a.bold(clean(target)),
 		fmt.Sprintf(a.t("Net %s, VAT %s, amount due %s"), clean(res.Totals.Net), clean(res.Totals.VAT), clean(res.Totals.Due)))
 	a.printFindings(res.Warnings)
+	return exitOK
+}
+
+// read prints the data of an e-invoice as JSON, or saves it as a readable PDF when -o ends in .pdf.
+func (a *app) read(args []string) int {
+	if len(args) != 1 {
+		return a.fail("Which file? For example: eir read invoice.xml")
+	}
+	target := a.output
+	if target == "" {
+		target = "-"
+	}
+	if target != "-" && !a.force {
+		if _, err := os.Stat(target); err == nil {
+			return a.fail(a.t("%s already exists. Use --force to overwrite it, or -o to choose another name."), clean(target))
+		}
+	}
+	failed := func(err error) int {
+		var e *apiError
+		if errors.As(err, &e) && a.asJSON && len(e.Raw) > 0 {
+			a.printRaw(e.Raw)
+			return exitFailed
+		}
+		return a.fail("%v", err)
+	}
+	if strings.EqualFold(filepath.Ext(target), ".pdf") {
+		page, err := a.api.readPDF(args[0])
+		if err != nil {
+			return failed(err)
+		}
+		if err := os.WriteFile(target, page, 0o644); err != nil {
+			return a.fail("%v", err)
+		}
+		fmt.Fprintf(a.out, "%s %s\n", a.green("✓"), a.bold(clean(target)))
+		return exitOK
+	}
+	raw, res, err := a.api.read(args[0])
+	if err != nil {
+		return failed(err)
+	}
+	if a.asJSON {
+		return a.printRaw(raw)
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, res.Invoice, "", "  "); err != nil {
+		return a.fail("%v", err)
+	}
+	pretty.WriteByte('\n')
+	if res.NotReadCount > 0 {
+		fmt.Fprintf(a.err, a.t("%d elements of the file have no place in this JSON. Add --json to see them.")+"\n", res.NotReadCount)
+	}
+	if target == "-" {
+		if _, err := a.out.Write(pretty.Bytes()); err != nil {
+			return a.fail("%v", err)
+		}
+		return exitOK
+	}
+	if err := os.WriteFile(target, pretty.Bytes(), 0o644); err != nil {
+		return a.fail("%v", err)
+	}
+	fmt.Fprintf(a.out, "%s %s\n", a.green("✓"), a.bold(clean(target)))
 	return exitOK
 }
 

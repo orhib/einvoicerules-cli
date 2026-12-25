@@ -28,6 +28,7 @@ With Go: `go install github.com/orhib/einvoicerules-cli/cmd/eir@latest`. Or down
 eir check invoice.xml
 eir check invoices/            # every XML and PDF in the folder
 eir check --lang de invoice.pdf
+eir check --rules-at 2027-03-01 invoice.xml   # with the rules in force on that day
 ```
 
 ```
@@ -50,9 +51,28 @@ cat invoice.json | eir convert - > out.xml
 
 The [API docs](https://einvoicerules.com/docs#fields) list all JSON fields. [example.json](example.json) is a complete example, and [example-ksef.json](example-ksef.json) one for Poland (`"format": "ksef"`).
 
+## Read an invoice
+
+```sh
+eir read invoice.xml                     # the invoice data as JSON
+eir read invoice.xml -o invoice.pdf      # a readable PDF page with the XML attached
+eir read invoice.xml --json              # also the totals in the file and what has no place in the JSON
+```
+
+It reads XRechnung, Peppol and other EN 16931 files (UBL or CII), ZUGFeRD / Factur-X PDFs and Polish KSeF FA(3) files. The amounts are the ones written in the file. The file is not checked here; use `eir check` for that.
+
+## Turn an invoice into another format
+
+```sh
+eir convert xrechnung.xml --to zugferd   # writes xrechnung.pdf
+eir convert invoice.xml --to peppol      # writes invoice.peppol.xml
+```
+
+The file is read, written in the new format (`xrechnung`, `peppol`, `zugferd` or `ksef`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `source`. This counts as a created document.
+
 ## API key
 
-Without a key you can check 20 files an hour. A [free key](https://einvoicerules.com/account) gives you 100 documents a month.
+Without a key you can make 20 calls an hour. A [free key](https://einvoicerules.com/account) gives you 50 created invoices and 1,000 checks a month.
 
 ```sh
 eir login     # saves the key in your user folder

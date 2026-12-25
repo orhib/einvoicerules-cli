@@ -35,6 +35,19 @@ func setup(t *testing.T) (dir string, calls *atomic.Int32) {
 			io.WriteString(w, `{"plan":"free","used":3,"quota":100,"remaining":97}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/rules/"):
 			fmt.Fprintf(w, `{"id":"BR-DE-15","slug":"BR-DE-15","title":"T-%s","summary":"S","fix":"F"}`, r.Header.Get("Accept-Language"))
+		case r.URL.Path == "/api/v1/read" && strings.Contains(string(body), "text"):
+			w.WriteHeader(422)
+			io.WriteString(w, `{"error":"invalid_input","message":"Not an invoice."}`)
+		case r.URL.Path == "/api/v1/read" && r.Header.Get("Accept") == "application/pdf":
+			io.WriteString(w, "%PDF-page")
+		case r.URL.Path == "/api/v1/read":
+			io.WriteString(w, `{"syntax":"CII","invoice":{"number":"42"},"not_read_count":3}`)
+		case r.URL.Path == "/api/v1/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart") && strings.Contains(string(body), "zugferd"):
+			io.WriteString(w, `{"xml":"<CII/>","pdf":"JVBERi1mcm9tLWZpbGU=","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
+		case r.URL.Path == "/api/v1/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart"):
+			io.WriteString(w, `{"xml":"<Peppol/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
+		case r.URL.Path == "/api/v1/validate" && r.URL.Query().Get("rules_at") != "":
+			fmt.Fprintf(w, `{"profiles":[{"name":"Rules of %s"}],"error_count":0,"warning_count":0,"findings":[]}`, r.URL.Query().Get("rules_at"))
 		case r.URL.Path == "/api/v1/convert" && strings.Contains(string(body), "bad"):
 			w.WriteHeader(422)
 			io.WriteString(w, `{"error":"invalid_request","message":"No match.","problems":[{"field":"number","message":"Field required"}]}`)
@@ -208,4 +221,35 @@ func TestGermanKeepsPlaceholders(t *testing.T) {
 			t.Errorf("%q: %v and %v", en, a, b)
 		}
 	}
+}
+
+func TestReadAndFileConversion(t *testing.T) {
+	dir, _ := setup(t)
+	in := filepath.Join(dir, "in", "ok.xml")
+	has(t, eir(t, 0, "", "read", in), `"number": "42"`, "3 elements of the file have no place")
+	has(t, eir(t, 0, "", "read", in, "--json"), `"not_read_count": 3`)
+	page := filepath.Join(dir, "page.pdf")
+	has(t, eir(t, 0, "", "read", in, "-o", page), "page.pdf")
+	if b, _ := os.ReadFile(page); string(b) != "%PDF-page" {
+		t.Fatalf("page: %q", b)
+	}
+	has(t, eir(t, 2, "", "read", in, "-o", page), "already exists")
+	data := filepath.Join(dir, "data.json")
+	eir(t, 0, "", "read", in, "-o", data)
+	if b, _ := os.ReadFile(data); !strings.Contains(string(b), `"number": "42"`) {
+		t.Fatalf("data: %q", b)
+	}
+	has(t, eir(t, 2, "", "read", filepath.Join(dir, "text.xml")), "Not an invoice.")
+	has(t, eir(t, 2, "", "read"), "Which file?")
+
+	has(t, eir(t, 0, "", "convert", in, "--to", "zugferd"), "ok.pdf")
+	if b, _ := os.ReadFile(filepath.Join(dir, "in", "ok.pdf")); string(b) != "%PDF-from-file" {
+		t.Fatalf("converted: %q", b)
+	}
+	has(t, eir(t, 0, "", "convert", in, "--to", "peppol"), "ok.peppol.xml")
+	if b, _ := os.ReadFile(filepath.Join(dir, "in", "ok.peppol.xml")); string(b) != "<Peppol/>" {
+		t.Fatalf("converted: %q", b)
+	}
+	has(t, eir(t, 2, "x", "convert", "-", "--to", "peppol"), "--to needs a file")
+	has(t, eir(t, 0, "", "check", in, "--rules-at", "2027-03-01"), "Rules of 2027-03-01")
 }
