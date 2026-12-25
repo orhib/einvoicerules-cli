@@ -3,7 +3,7 @@
 Check and create e-invoices from the command line. One small program for Linux, macOS and Windows, nothing else to install.
 
 - **Checks** XRechnung, ZUGFeRD, Factur-X, Peppol BIS and other EN 16931 invoices, as XML or PDF, against the official rules.
-- **Explains** every error with its rule ID and how to fix it, in English or German.
+- **Explains** every error with its rule ID and how to fix it, in English, German, French or Polish. Rules that are not translated yet come in English.
 - **Creates** XRechnung and Peppol BIS invoices and ZUGFeRD / Factur-X PDFs from plain JSON.
 
 ## Install

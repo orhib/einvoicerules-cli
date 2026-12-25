@@ -106,6 +106,8 @@ func TestCheck(t *testing.T) {
 	has(t, eir(t, 2, "", "check", f("text.xml"), f("in/ok.xml")), "Not an invoice.", "1 not checked")
 	has(t, eir(t, 1, "", "check", "--json", f("in")), `"file"`, `"error_count": 2`)
 	has(t, eir(t, 1, "", "check", "--lang", "de", f("in")), "2 Fehler", "Behebung:")
+	has(t, eir(t, 1, "", "check", "--lang", "fr", f("in")), "2 erreurs", "Correction :")
+	has(t, eir(t, 1, "", "check", "--lang", "pl", f("in")), "liczba błędów: 2", "Jak poprawić:")
 	eir(t, 2, "", "check", f("nope.xml"))
 	eir(t, 2, "", "check")
 	calls.Store(0)
@@ -178,12 +180,23 @@ func TestOther(t *testing.T) {
 	has(t, eir(t, 0, "", "rule", "BR-DE-15", "--lang=de"), "T-de", "/de/rules/BR-DE-15")
 	t.Setenv("LC_ALL", "de_AT.UTF-8")
 	has(t, eir(t, 0, "", "rule", "BR-DE-15"), "T-de")
+	for value, want := range map[string]string{"fr_FR.UTF-8": "/fr/rules/", "pl": "/pl/rules/", "C.UTF-8": "com/rules/", "_": "com/rules/", "fro_XX": "com/rules/"} {
+		t.Setenv("LC_ALL", value)
+		if got := systemLang(); (got == "en") != (want == "com/rules/") || got != "en" && !strings.Contains(want, "/"+got+"/") {
+			t.Fatalf("%q gave %q", value, got)
+		}
+	}
+	for code, texts := range translations {
+		if len(texts) != len(german) {
+			t.Fatalf("%s has %d texts, German has %d", code, len(texts), len(german))
+		}
+	}
 	has(t, eir(t, 0, ""), "Usage:")
 	has(t, eir(t, 0, "", "--help"), "Usage:")
 	has(t, eir(t, 0, "", "--version"), "eir dev")
 	has(t, eir(t, 2, "", "nope"), "Unknown command")
 	eir(t, 2, "", "check", "--nope", "x")
-	eir(t, 2, "", "rule", "X", "--lang", "fr")
+	eir(t, 2, "", "rule", "X", "--lang", "it")
 	t.Setenv("EIR_API_URL", "http://127.0.0.1:1")
 	has(t, eir(t, 2, "", "rule", "X"), "No connection")
 }

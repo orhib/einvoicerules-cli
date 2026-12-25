@@ -37,7 +37,8 @@ Usage:
   eir version
 
 Options:
-  --lang en|de      language of the explanations (default: your system language, else English)
+  --lang <code>     language of the explanations: en, de, fr or pl (default: your system language,
+                    else English)
   --json            print the API's answer as JSON (check, convert, rule, usage)
   --strict          check: treat warnings as errors
   -o <file>         convert: where to write the file, or - for standard output
@@ -106,8 +107,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	if lang == "" {
 		lang = systemLang()
 	}
-	if lang != "en" && lang != "de" {
-		return a.fail("--lang can be en or de.")
+	if lang != "en" && translations[lang] == nil {
+		return a.fail("--lang can be en, de, fr or pl.")
 	}
 	key, err := loadKey()
 	if err != nil {
@@ -408,8 +409,8 @@ func (a *app) rule(args []string) int {
 		a.wrap(a.t("Fix:")+" "+clean(r.Fix), "")
 	}
 	page := "/rules/"
-	if a.api.lang == "de" && !r.English {
-		page = "/de/rules/"
+	if a.api.lang != "en" && !r.English {
+		page = "/" + a.api.lang + "/rules/"
 	}
 	fmt.Fprintf(a.out, "\n%s\n", a.dim(a.api.base+page+clean(r.Slug)))
 	return exitOK

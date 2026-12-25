@@ -117,8 +117,13 @@ func deleteKey() error {
 func systemLang() string {
 	for _, v := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if s := os.Getenv(v); s != "" {
-			if strings.HasPrefix(strings.ToLower(s), "de") {
-				return "de"
+			// "de_AT.UTF-8" and "de" are German; "C.UTF-8" is no language.
+			code := strings.ToLower(s)
+			if i := strings.IndexAny(code, "_.@-"); i >= 0 {
+				code = code[:i]
+			}
+			if translations[code] != nil {
+				return code
 			}
 			return "en"
 		}
@@ -195,10 +200,57 @@ var german = map[string]string{
 	"Plan %s: %d of %d documents used this month, %d left.":                         "Tarif %s: %d von %d Dokumenten in diesem Monat genutzt, %d übrig.",
 }
 
+var french = map[string]string{
+	"no errors":   "aucune erreur",
+	"%d error":    "%d erreur",
+	"%d errors":   "%d erreurs",
+	"%d warning":  "%d avertissement",
+	"%d warnings": "%d avertissements",
+	"(%d places)": "(%d endroits)",
+	"Fix:":        "Correction :",
+	"JSON field:": "Champ JSON :",
+	"%d files: %d without errors, %d with errors, %d not checked":                   "%d fichiers : %d sans erreur, %d avec des erreurs, %d non contrôlés",
+	"%d of %d files were not checked.":                                              "%d fichiers sur %d n'ont pas été contrôlés.",
+	"%s already exists. Use --force to overwrite it, or -o to choose another name.": "%s existe déjà. Utilisez --force pour l'écraser, ou -o pour choisir un autre nom.",
+	"Net %s, VAT %s, amount due %s":                                                 "HT %s, TVA %s, net à payer %s",
+	"Get a free key at %s/account, then paste it here.":                             "Obtenez une clé gratuite sur %s/fr/account, puis collez-la ici.",
+	"API key (not shown while you paste): ":                                         "Clé API (non affichée pendant que vous la collez) : ",
+	"No key entered.":                                                               "Aucune clé saisie.",
+	"Key saved in %s. You have %d of %d documents left this month.":                 "Clé enregistrée dans %s. Il vous reste %d documents sur %d ce mois-ci.",
+	"The saved key is removed from this computer.":                                  "La clé enregistrée a été supprimée de cet ordinateur.",
+	"No API key saved. Run \"eir login\" first.":                                    "Aucune clé API enregistrée. Lancez d'abord « eir login ».",
+	"Plan %s: %d of %d documents used this month, %d left.":                         "Formule %s : %d documents sur %d utilisés ce mois-ci, %d restants.",
+}
+
+var polish = map[string]string{
+	"no errors":   "brak błędów",
+	"%d error":    "%d błąd",
+	"%d errors":   "liczba błędów: %d",
+	"%d warning":  "%d ostrzeżenie",
+	"%d warnings": "liczba ostrzeżeń: %d",
+	"(%d places)": "(liczba miejsc: %d)",
+	"Fix:":        "Jak poprawić:",
+	"JSON field:": "Pole JSON:",
+	"%d files: %d without errors, %d with errors, %d not checked":                   "Pliki: %d, bez błędów: %d, z błędami: %d, niesprawdzone: %d",
+	"%d of %d files were not checked.":                                              "Niesprawdzone pliki: %d z %d.",
+	"%s already exists. Use --force to overwrite it, or -o to choose another name.": "Plik %s już istnieje. Użyj --force, aby go nadpisać, lub -o, aby wybrać inną nazwę.",
+	"Net %s, VAT %s, amount due %s":                                                 "Netto %s, VAT %s, do zapłaty %s",
+	"Get a free key at %s/account, then paste it here.":                             "Bezpłatny klucz otrzymasz na %s/pl/account. Wklej go tutaj.",
+	"API key (not shown while you paste): ":                                         "Klucz API (niewidoczny podczas wklejania): ",
+	"No key entered.":                                                               "Nie podano klucza.",
+	"Key saved in %s. You have %d of %d documents left this month.":                 "Klucz zapisano w %s. Pozostałe dokumenty w tym miesiącu: %d z %d.",
+	"The saved key is removed from this computer.":                                  "Zapisany klucz usunięto z tego komputera.",
+	"No API key saved. Run \"eir login\" first.":                                    "Brak zapisanego klucza API. Najpierw uruchom „eir login”.",
+	"Plan %s: %d of %d documents used this month, %d left.":                         "Plan %s: wykorzystane dokumenty w tym miesiącu: %d z %d, pozostało: %d.",
+}
+
+// Languages other than English. Texts without a translation stay in English.
+var translations = map[string]map[string]string{"de": german, "fr": french, "pl": polish}
+
 func (a *app) t(s string) string {
-	if a.api != nil && a.api.lang == "de" {
-		if g, ok := german[s]; ok {
-			return g
+	if a.api != nil {
+		if tr, ok := translations[a.api.lang][s]; ok {
+			return tr
 		}
 	}
 	return s
