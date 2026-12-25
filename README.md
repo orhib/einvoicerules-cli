@@ -2,9 +2,9 @@
 
 Check and create e-invoices from the command line. One small program for Linux, macOS and Windows, nothing else to install.
 
-- **Checks** XRechnung, ZUGFeRD, Factur-X, Peppol BIS and other EN 16931 invoices, as XML or PDF, against the official rules.
+- **Checks** XRechnung, ZUGFeRD, Factur-X, Peppol BIS and other EN 16931 invoices, and Polish KSeF FA(3) files, as XML or PDF, against the official rules.
 - **Explains** every error with its rule ID and how to fix it, in English, German, French or Polish. Rules that are not translated yet come in English.
-- **Creates** XRechnung and Peppol BIS invoices and ZUGFeRD / Factur-X PDFs from plain JSON.
+- **Creates** XRechnung and Peppol BIS invoices, ZUGFeRD / Factur-X PDFs and Polish KSeF FA(3) files from plain JSON.
 
 ## Install
 
@@ -48,7 +48,7 @@ eir convert invoice.json -o out.xml
 cat invoice.json | eir convert - > out.xml
 ```
 
-The [API docs](https://einvoicerules.com/docs#fields) list all JSON fields. [example.json](example.json) is a complete example.
+The [API docs](https://einvoicerules.com/docs#fields) list all JSON fields. [example.json](example.json) is a complete example, and [example-ksef.json](example-ksef.json) one for Poland (`"format": "ksef"`).
 
 ## API key
 

@@ -1,0 +1,51 @@
+{
+  "format": "ksef",
+  "number": "FV/2026/12/042",
+  "issue_date": "2026-12-24",
+  "due_date": "2027-01-07",
+  "currency": "PLN",
+  "seller": {
+    "name": "Przykład Oprogramowanie Sp. z o.o.",
+    "vat_id": "PL1234563218",
+    "address": {
+      "street": "ul. Kwiatowa 1",
+      "city": "Warszawa",
+      "postcode": "00-001",
+      "country": "PL"
+    },
+    "contact": {
+      "phone": "+48 22 123 45 67",
+      "email": "faktury@example.com"
+    }
+  },
+  "buyer": {
+    "name": "Odbiorca S.A.",
+    "vat_id": "PL5213017228",
+    "address": {
+      "street": "ul. Polna 2",
+      "city": "Kraków",
+      "postcode": "30-001",
+      "country": "PL"
+    }
+  },
+  "payment": {
+    "iban": "PL61109010140000071219812874",
+    "reference": "FV/2026/12/042"
+  },
+  "lines": [
+    {
+      "name": "Usługa programistyczna",
+      "quantity": 8,
+      "unit": "HUR",
+      "unit_price": 150,
+      "vat_rate": 23
+    },
+    {
+      "name": "Podręcznik",
+      "quantity": 3,
+      "unit": "C62",
+      "unit_price": 24.9,
+      "vat_rate": 5
+    }
+  ]
+}
