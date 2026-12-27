@@ -42,18 +42,18 @@ func setup(t *testing.T) (dir string, calls *atomic.Int32) {
 			io.WriteString(w, "%PDF-page")
 		case r.URL.Path == "/api/v1/read":
 			io.WriteString(w, `{"syntax":"CII","invoice":{"number":"42"},"not_read_count":3}`)
-		case r.URL.Path == "/api/v1/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart") && strings.Contains(string(body), "zugferd"):
+		case r.URL.Path == "/api/v1/invoices/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart") && strings.Contains(string(body), "zugferd"):
 			io.WriteString(w, `{"xml":"<CII/>","pdf":"JVBERi1mcm9tLWZpbGU=","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
-		case r.URL.Path == "/api/v1/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart"):
+		case r.URL.Path == "/api/v1/invoices/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart"):
 			io.WriteString(w, `{"xml":"<Peppol/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case r.URL.Path == "/api/v1/validate" && r.URL.Query().Get("rules_at") != "":
 			fmt.Fprintf(w, `{"profiles":[{"name":"Rules of %s"}],"error_count":0,"warning_count":0,"findings":[]}`, r.URL.Query().Get("rules_at"))
-		case r.URL.Path == "/api/v1/convert" && strings.Contains(string(body), "bad"):
+		case r.URL.Path == "/api/v1/invoices/create" && strings.Contains(string(body), "bad"):
 			w.WriteHeader(422)
 			io.WriteString(w, `{"error":"invalid_request","message":"No match.","problems":[{"field":"number","message":"Field required"}]}`)
-		case r.URL.Path == "/api/v1/convert" && strings.Contains(string(body), "zugferd"):
+		case r.URL.Path == "/api/v1/invoices/create" && strings.Contains(string(body), "zugferd"):
 			io.WriteString(w, `{"xml":"<CII/>","pdf":"JVBERg==","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
-		case r.URL.Path == "/api/v1/convert":
+		case r.URL.Path == "/api/v1/invoices/create":
 			io.WriteString(w, `{"xml":"<Invoice/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/countries") || strings.HasPrefix(r.URL.Path, "/api/v1/formats") || strings.HasPrefix(r.URL.Path, "/api/v1/rulesets") ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/codes") || strings.HasPrefix(r.URL.Path, "/api/v1/identifiers"):
@@ -181,27 +181,27 @@ func TestCheck(t *testing.T) {
 func TestConvert(t *testing.T) {
 	dir, _ := setup(t)
 	in := filepath.Join(dir, "a.json")
-	has(t, eir(t, 0, "", "convert", in), "a.xml", "amount due 11.90")
+	has(t, eir(t, 0, "", "create", in), "a.xml", "amount due 11.90")
 	b, _ := os.ReadFile(filepath.Join(dir, "a.xml"))
 	if string(b) != "<Invoice/>" {
 		t.Fatalf("wrote %q", b)
 	}
-	has(t, eir(t, 2, "", "convert", in), "already exists")
+	has(t, eir(t, 2, "", "create", in), "already exists")
 	z := filepath.Join(dir, "z.json")
 	os.WriteFile(z, []byte(`{"format": "zugferd"}`), 0o644)
-	has(t, eir(t, 0, "", "convert", z), "z.pdf")
-	eir(t, 0, "", "convert", z, "-o", filepath.Join(dir, "z.xml"))
+	has(t, eir(t, 0, "", "create", z), "z.pdf")
+	eir(t, 0, "", "create", z, "-o", filepath.Join(dir, "z.xml"))
 	for name, want := range map[string]string{"z.pdf": "%PDF", "z.xml": "<CII/>"} {
 		if b, _ := os.ReadFile(filepath.Join(dir, name)); string(b) != want {
 			t.Fatalf("%s: %q", name, b)
 		}
 	}
-	eir(t, 0, "", "convert", in, "--force")
-	eir(t, 0, "", "convert", in, "-o", filepath.Join(dir, "b.xml"))
-	if out := eir(t, 0, "{}", "convert", "-"); out != "<Invoice/>" {
+	eir(t, 0, "", "create", in, "--force")
+	eir(t, 0, "", "create", in, "-o", filepath.Join(dir, "b.xml"))
+	if out := eir(t, 0, "{}", "create", "-"); out != "<Invoice/>" {
 		t.Fatalf("standard output: %q", out)
 	}
-	has(t, eir(t, 1, "", "convert", filepath.Join(dir, "bad.json")), "number: Field required")
+	has(t, eir(t, 1, "", "create", filepath.Join(dir, "bad.json")), "number: Field required")
 	if _, err := os.Stat(filepath.Join(dir, "bad.xml")); err == nil {
 		t.Fatal("wrote a file for a failed conversion")
 	}
@@ -290,6 +290,9 @@ func TestReadAndFileConversion(t *testing.T) {
 		t.Fatalf("converted: %q", b)
 	}
 	has(t, eir(t, 2, "x", "convert", "-", "--to", "peppol"), "--to needs a file")
+	has(t, eir(t, 2, "", "create", in, "--to", "peppol"), "eir convert invoice.xml --to zugferd")
+	has(t, eir(t, 2, "", "create", in, "--syntax", "cii"), "--syntax goes with --to")
+	has(t, eir(t, 0, "", "convert", in, "--to", "peppol", "--syntax", "cii", "--force"), "ok.peppol.xml")
 	has(t, eir(t, 0, "", "check", in, "--rules-at", "2027-03-01"), "Rules of 2027-03-01")
 }
 

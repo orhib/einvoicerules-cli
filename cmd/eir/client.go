@@ -231,19 +231,24 @@ func (c *client) readPDF(path string) ([]byte, error) {
 }
 
 // convertFile turns an existing e-invoice into another format.
-func (c *client) convertFile(path, format string) (json.RawMessage, *converted, error) {
-	body, kind, err := fileForm(path, map[string]string{"format": format})
+func (c *client) convertFile(path, format, syntax string) (json.RawMessage, *converted, error) {
+	fields := map[string]string{"format": format}
+	if syntax != "" {
+		fields["syntax"] = syntax
+	}
+	body, kind, err := fileForm(path, fields)
 	if err != nil {
 		return nil, nil, err
 	}
 	res := &converted{}
-	raw, err := c.call("POST", "/api/v1/convert", kind, body, res)
+	raw, err := c.call("POST", "/api/v1/invoices/convert", kind, body, res)
 	return raw, res, err
 }
 
-func (c *client) convert(data []byte) (json.RawMessage, *converted, error) {
+// create makes an e-invoice from invoice JSON.
+func (c *client) create(data []byte) (json.RawMessage, *converted, error) {
 	res := &converted{}
-	raw, err := c.call("POST", "/api/v1/convert", "application/json", bytes.NewReader(data), res)
+	raw, err := c.call("POST", "/api/v1/invoices/create", "application/json", bytes.NewReader(data), res)
 	return raw, res, err
 }
 

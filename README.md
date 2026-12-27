@@ -47,9 +47,9 @@ The command was called `check` up to v1.3; that name still works.
 ## Create an invoice
 
 ```sh
-eir convert invoice.json                 # writes invoice.xml
-eir convert invoice.json -o out.xml
-cat invoice.json | eir convert - > out.xml
+eir create invoice.json                  # writes invoice.xml
+eir create invoice.json -o out.xml
+cat invoice.json | eir create - > out.xml
 ```
 
 The [API docs](https://einvoicerules.com/docs#fields) list all JSON fields. [example.json](example.json) is a complete example, and [example-ksef.json](example-ksef.json) one for Poland (`"format": "ksef"`).
@@ -69,9 +69,10 @@ It reads XRechnung, Peppol and other EN 16931 files (UBL or CII), ZUGFeRD / Fact
 ```sh
 eir convert xrechnung.xml --to zugferd   # writes xrechnung.pdf
 eir convert invoice.xml --to peppol      # writes invoice.peppol.xml
+eir convert invoice.xml --to xrechnung --syntax cii
 ```
 
-The file is read, written in the new format (`xrechnung`, `peppol`, `zugferd` or `ksef`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `source`. This counts as a created document.
+The file is read, written in the new format (`xrechnung`, `peppol`, `zugferd`, `ksef`, `nlcius`, `hr-cius`, `ubl` or `cii`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `source`. This counts as a created document.
 
 ## Countries, formats and codes
 

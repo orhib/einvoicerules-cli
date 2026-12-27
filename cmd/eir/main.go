@@ -34,8 +34,9 @@ Usage: eir <command> [options]
 Invoices:
   eir validate <file or folder>...     validate invoices (XML or PDF), or invoice JSON before you create from it
   eir read <invoice.xml or .pdf>       print the invoice data as JSON, or save a readable PDF with -o file.pdf
-  eir convert <invoice.json>           create an XRechnung, Peppol, KSeF or ZUGFeRD (PDF) invoice
-  eir convert <invoice.xml> --to <f>   turn an e-invoice into another format: xrechnung, peppol, zugferd or ksef
+  eir create <invoice.json>            create an e-invoice from JSON; the format is named in the JSON
+  eir convert <invoice.xml> --to <f>   turn an e-invoice into another format: xrechnung, peppol, zugferd, ksef,
+                                       nlcius, hr-cius, ubl or cii
   eir rule <rule ID>                   explain a rule, such as BR-DE-15
 
 Countries, formats and codes (these need an API key; a free one is enough):
@@ -63,8 +64,9 @@ Options:
   --from, --to      deadlines: first and last day (YYYY-MM-DD)
   --since <day>     changes: only changes from that day on
   --search <text>   codes: only codes whose code or name contains the text
-  -o <file>         read, convert: where to write the file, or - for standard output
-  --force           read, convert: overwrite an existing file
+  --syntax <s>      convert: ubl or cii, for the formats that have both (xrechnung, nlcius)
+  -o <file>         read, create, convert: where to write the file, or - for standard output
+  --force           read, create, convert: overwrite an existing file
 
 Exit codes: 0 no errors, 1 an invoice has errors or an identifier is not well formed, 2 something could not be done.
 
@@ -82,6 +84,7 @@ type app struct {
 	force          bool
 	output         string
 	rulesAt, to    string
+	syntax         string
 	from, since    string
 	search         string
 	next           bool
@@ -103,6 +106,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	fs.StringVar(&a.output, "o", "", "")
 	fs.StringVar(&a.rulesAt, "rules-at", "", "")
 	fs.StringVar(&a.to, "to", "", "")
+	fs.StringVar(&a.syntax, "syntax", "", "")
 	fs.StringVar(&a.from, "from", "", "")
 	fs.StringVar(&a.since, "since", "", "")
 	fs.StringVar(&a.search, "search", "", "")
@@ -154,8 +158,13 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return a.validate(rest)
 	case "read":
 		return a.read(rest)
-	case "convert":
-		return a.convert(rest)
+	case "create":
+		if a.to != "" {
+			return a.fail("--to turns a file into another format. For example: eir convert invoice.xml --to zugferd")
+		}
+		return a.convert(rest, "create")
+	case "convert": // without --to it creates from JSON, as it did until v1.4
+		return a.convert(rest, "convert")
 	case "rule":
 		return a.rule(rest)
 	case "login":
@@ -365,9 +374,15 @@ func (a *app) printFindings(findings []finding) {
 	}
 }
 
-func (a *app) convert(args []string) int {
+func (a *app) convert(args []string, cmd string) int {
 	if len(args) != 1 {
-		return a.fail("Which file? For example: eir convert invoice.json")
+		if cmd == "convert" {
+			return a.fail("Which file? For example: eir convert invoice.xml --to zugferd")
+		}
+		return a.fail("Which file? For example: eir create invoice.json")
+	}
+	if a.syntax != "" && a.to == "" {
+		return a.fail("--syntax goes with --to. In JSON, name it in the field syntax.")
 	}
 	var data []byte
 	var err error
@@ -405,9 +420,9 @@ func (a *app) convert(args []string) int {
 	var raw json.RawMessage
 	var res *converted
 	if a.to != "" {
-		raw, res, err = a.api.convertFile(args[0], a.to)
+		raw, res, err = a.api.convertFile(args[0], a.to, a.syntax)
 	} else {
-		raw, res, err = a.api.convert(data)
+		raw, res, err = a.api.create(data)
 	}
 	if err != nil {
 		var e *apiError
