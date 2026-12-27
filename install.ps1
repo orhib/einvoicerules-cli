@@ -33,5 +33,5 @@
     [Environment]::SetEnvironmentVariable('Path', (@($userPath, $dir) | Where-Object { $_ }) -join ';', 'User')
   }
   if (($env:Path -split ';') -notcontains $dir) { $env:Path += ";$dir" }
-  Write-Host 'Try it: eir check invoice.xml'
+  Write-Host 'Try it: eir validate invoice.xml'
 }

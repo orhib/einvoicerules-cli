@@ -1,4 +1,4 @@
-// eir checks and creates e-invoices from the command line with the einvoicerules.com API.
+// eir validates and creates e-invoices from the command line with the einvoicerules.com API.
 package main
 
 import (
@@ -26,14 +26,28 @@ const (
 	exitFailed  = 2 // something could not be checked, or the command was wrong
 )
 
-const usage = `eir checks, reads and creates e-invoices: XRechnung, ZUGFeRD, Factur-X, Peppol BIS, EN 16931 and KSeF FA(3).
+const usage = `eir validates, reads and creates e-invoices: XRechnung, ZUGFeRD, Factur-X, Peppol BIS, EN 16931 and KSeF FA(3).
+The commands have the names of the API they call.
 
-Usage:
-  eir check <file or folder>...        check invoices (XML or PDF)
+Usage: eir <command> [options]
+
+Invoices:
+  eir validate <file or folder>...     validate invoices (XML or PDF), or invoice JSON before you create from it
   eir read <invoice.xml or .pdf>       print the invoice data as JSON, or save a readable PDF with -o file.pdf
   eir convert <invoice.json>           create an XRechnung, Peppol, KSeF or ZUGFeRD (PDF) invoice
   eir convert <invoice.xml> --to <f>   turn an e-invoice into another format: xrechnung, peppol, zugferd or ksef
   eir rule <rule ID>                   explain a rule, such as BR-DE-15
+
+Countries, formats and codes (these need an API key; a free one is enough):
+  eir countries [code]                 the countries we follow, or everything on one: eir countries de
+  eir deadlines [code]                 upcoming deadlines, of all countries or of one
+  eir changes [code]                   what changed in the country data
+  eir formats [code]                   the e-invoice formats and what the API does with each
+  eir rulesets [code]                  the rule sets, the release in force and the releases to come
+  eir codes [list]                     the code lists, or the codes of one: eir codes units --search hour
+  eir identifiers check <type> <value> test an IBAN, VAT ID, Leitweg-ID or other number: is it well formed?
+
+Account:
   eir login                            save your API key on this computer
   eir logout                           remove the saved API key
   eir usage                            show how many documents you have left
@@ -42,16 +56,20 @@ Usage:
 Options:
   --lang <code>     language of the explanations: en, de, fr or pl (default: your system language,
                     else English)
-  --json            print the API's answer as JSON (check, convert, rule, usage)
-  --strict          check: treat warnings as errors
-  --rules-at <day>  check: use the rules in force on that day (YYYY-MM-DD, up to two years ahead)
+  --json            print the API's answer as JSON
+  --strict          validate: treat warnings as errors
+  --rules-at <day>  validate: use the rules in force on that day (YYYY-MM-DD, up to two years ahead)
+  --next            deadlines: only the next one
+  --from, --to      deadlines: first and last day (YYYY-MM-DD)
+  --since <day>     changes: only changes from that day on
+  --search <text>   codes: only codes whose code or name contains the text
   -o <file>         read, convert: where to write the file, or - for standard output
   --force           read, convert: overwrite an existing file
 
-Exit codes: 0 no errors, 1 an invoice has errors, 2 something could not be checked.
+Exit codes: 0 no errors, 1 an invoice has errors or an identifier is not well formed, 2 something could not be done.
 
-Files are sent to einvoicerules.com, checked in memory and not stored.
-Without an API key you can check a few files a day. Get a free key: https://einvoicerules.com/account
+Files are sent to einvoicerules.com, validated in memory and not stored.
+Without an API key you can validate a few files a day. Get a free key: https://einvoicerules.com/account
 Docs: https://einvoicerules.com/tools
 `
 
@@ -64,6 +82,9 @@ type app struct {
 	force          bool
 	output         string
 	rulesAt, to    string
+	from, since    string
+	search         string
+	next           bool
 }
 
 func main() {
@@ -82,6 +103,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	fs.StringVar(&a.output, "o", "", "")
 	fs.StringVar(&a.rulesAt, "rules-at", "", "")
 	fs.StringVar(&a.to, "to", "", "")
+	fs.StringVar(&a.from, "from", "", "")
+	fs.StringVar(&a.since, "since", "", "")
+	fs.StringVar(&a.search, "search", "", "")
+	fs.BoolVar(&a.next, "next", false, "")
 	showVersion := fs.Bool("version", false, "")
 
 	// Go's flag package stops at the first argument, so parse around the arguments.
@@ -125,8 +150,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 
 	cmd, rest := words[0], words[1:]
 	switch cmd {
-	case "check":
-		return a.check(rest)
+	case "validate", "check": // "check" was the name until v1.3
+		return a.validate(rest)
 	case "read":
 		return a.read(rest)
 	case "convert":
@@ -137,6 +162,20 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return a.login()
 	case "logout":
 		return a.logout()
+	case "countries":
+		return a.countries(rest)
+	case "deadlines":
+		return a.deadlines(rest)
+	case "changes":
+		return a.changes(rest)
+	case "formats":
+		return a.formats(rest)
+	case "rulesets":
+		return a.rulesets(rest)
+	case "codes":
+		return a.codes(rest)
+	case "identifiers":
+		return a.identifiers(rest)
 	case "usage":
 		return a.usage()
 	case "version":
@@ -147,7 +186,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return exitOK
 	}
 	if _, err := os.Stat(cmd); err == nil {
-		return a.fail("Did you mean \"eir check %s\"?", clean(cmd))
+		return a.fail("Did you mean \"eir validate %s\"?", clean(cmd))
 	}
 	return a.fail("Unknown command %q. Run \"eir help\" to see all commands.", cmd)
 }
@@ -165,16 +204,16 @@ type result struct {
 	fatal  bool
 }
 
-func (a *app) check(paths []string) int {
+func (a *app) validate(paths []string) int {
 	if len(paths) == 0 {
-		return a.fail("Which files? For example: eir check invoice.xml")
+		return a.fail("Which files? For example: eir validate invoice.xml")
 	}
 	files, err := expand(paths)
 	if err != nil {
 		return a.fail("%v", err)
 	}
 	if len(files) == 0 {
-		return a.fail("No XML or PDF files found.")
+		return a.fail("No XML or PDF files found. Invoice JSON is validated when you name the file.")
 	}
 
 	results := make([]result, len(files))
@@ -194,7 +233,7 @@ func (a *app) check(paths []string) int {
 				if reason != "" { // the key is wrong or the limit is reached: don't send the rest
 					results[i] = result{File: files[i], Error: reason, fatal: true}
 				} else {
-					results[i] = a.checkFile(files[i])
+					results[i] = a.validateFile(files[i])
 					if results[i].fatal {
 						mu.Lock()
 						stopped = results[i].Error
@@ -250,7 +289,7 @@ func (a *app) check(paths []string) int {
 	return exitOK
 }
 
-func (a *app) checkFile(path string) result {
+func (a *app) validateFile(path string) result {
 	r := result{File: path}
 	raw, rep, err := a.api.validate(path, a.rulesAt)
 	if err != nil {

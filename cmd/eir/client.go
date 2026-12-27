@@ -178,12 +178,30 @@ func fileForm(path string, fields map[string]string) (*bytes.Buffer, string, err
 }
 
 // validate checks a file, with the rules of today or of the day rulesAt (YYYY-MM-DD).
+// A .json file is invoice JSON: the API builds it in its format and validates the result, without creating a document.
 func (c *client) validate(path, rulesAt string) (json.RawMessage, *report, error) {
-	body, kind, err := fileForm(path, nil)
-	if err != nil {
-		return nil, nil, err
+	var body io.Reader
+	kind, target := "application/json", "/api/v1/invoices/validate"
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if info.Size() > 2<<20 {
+			return nil, nil, fmt.Errorf("the JSON is larger than 2 MB")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		body = bytes.NewReader(data)
+	} else {
+		form, formKind, err := fileForm(path, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		body, kind, target = form, formKind, "/api/v1/validate"
 	}
-	target := "/api/v1/validate"
 	if rulesAt != "" {
 		target += "?rules_at=" + url.QueryEscape(rulesAt)
 	}

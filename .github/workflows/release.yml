@@ -44,5 +44,5 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           eir convert example.json -o out.xml
           if ($LASTEXITCODE) { exit 1 }
-          eir check *.xml
+          eir validate *.xml
           if ($LASTEXITCODE) { exit 1 }

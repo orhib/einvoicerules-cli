@@ -55,6 +55,45 @@ func setup(t *testing.T) (dir string, calls *atomic.Int32) {
 			io.WriteString(w, `{"xml":"<CII/>","pdf":"JVBERg==","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case r.URL.Path == "/api/v1/convert":
 			io.WriteString(w, `{"xml":"<Invoice/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
+		case strings.HasPrefix(r.URL.Path, "/api/v1/countries") || strings.HasPrefix(r.URL.Path, "/api/v1/formats") || strings.HasPrefix(r.URL.Path, "/api/v1/rulesets") ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/codes") || strings.HasPrefix(r.URL.Path, "/api/v1/identifiers"):
+			if auth == "" {
+				w.WriteHeader(401)
+				io.WriteString(w, `{"error":"unauthorized","message":"This endpoint needs an API key."}`)
+				return
+			}
+			dl := `{"id":"de-3","date":"2027-01-01","country":"DE","name":"Germany","label":"1 January 2027","text":"Issue e-invoices.","kind":"mandate"}`
+			switch p := strings.TrimPrefix(r.URL.Path, "/api/v1"); {
+			case p == "/countries":
+				io.WriteString(w, `{"data":[{"code":"DE","name":"Germany","status":{"b2b":{"state":"upcoming"}},"next_deadline":"2027-01-01","formats":["xrechnung","zugferd"]}],"meta":{"count":1}}`)
+			case p == "/countries/de":
+				io.WriteString(w, `{"code":"DE","name":"Germany","summary":"Three steps.","status":{"b2b":{"state":"upcoming"}},"formats":["xrechnung"],"rulesets":["en16931"],"deadlines":[`+dl+`],"sources":[{"title":"BMF","url":"https://example.org"}],"guide":"https://x/guides/countries/germany","checked":"2026-12-26"}`)
+			case p == "/countries/deadlines/next" || p == "/countries/de/deadlines/next":
+				io.WriteString(w, dl)
+			case p == "/countries/deadlines" || p == "/countries/de/deadlines":
+				fmt.Fprintf(w, `{"data":[%s],"meta":{"count":1,"from":%q}}`, dl, r.URL.Query().Get("from")+r.URL.Query().Get("to"))
+			case p == "/countries/changes" || p == "/countries/de/changes":
+				fmt.Fprintf(w, `{"data":[{"date":"2026-12-26","country":"DE","text":"Changed since %s."}],"meta":{"count":1}}`, r.URL.Query().Get("since"))
+			case p == "/formats":
+				io.WriteString(w, `{"data":[{"code":"xrechnung","name":"XRechnung","version":"3.0","syntax":["ubl","cii"],"validate":true,"create":true,"read":true,"countries":["DE"]},{"code":"edifact","name":"EDIFACT","version":null,"syntax":["edifact"],"validate":false,"create":false,"read":false,"countries":["ES"]}],"meta":{"count":2}}`)
+			case p == "/formats/xrechnung":
+				io.WriteString(w, `{"code":"xrechnung","name":"XRechnung","version":"3.0","syntax":["ubl","cii"],"validate":true,"create":true,"read":true,"rulesets":["en16931","xrechnung"],"countries":["DE"],"guide":"https://x/guides/formats/xrechnung"}`)
+			case p == "/rulesets":
+				io.WriteString(w, `{"data":[{"code":"peppol","name":"Peppol BIS Billing","release":"3.0.22","rules":273,"upcoming":[{"from":"2027-02-22","release":"3.1.0"}]}],"meta":{"count":1}}`)
+			case p == "/rulesets/peppol":
+				io.WriteString(w, `{"code":"peppol","name":"Peppol BIS Billing","description":"The Peppol rules.","release":"3.0.22","rules":273,"upcoming":[]}`)
+			case p == "/codes":
+				io.WriteString(w, `{"data":[{"code":"units","name":"Units of measure","count":2162}],"meta":{"count":1}}`)
+			case p == "/codes/units":
+				fmt.Fprintf(w, `{"data":[{"code":"HUR","name":"hour %s"}],"meta":{"count":1}}`, r.URL.Query().Get("search"))
+			case p == "/identifiers/check" && strings.Contains(string(body), "DE00"):
+				io.WriteString(w, `{"type":"iban","value":"DE00","valid":false,"checked":"format","message":"Too short."}`)
+			case p == "/identifiers/check":
+				io.WriteString(w, `{"type":"iban","value":"DE75 5121","valid":true,"checked":"checksum","message":""}`)
+			default:
+				w.WriteHeader(404)
+				io.WriteString(w, `{"error":"not_found","message":"Unknown."}`)
+			}
 		case strings.Contains(string(body), "limit"):
 			w.WriteHeader(429)
 			io.WriteString(w, `{"error":"limit_reached","message":"Limit reached."}`)
@@ -252,4 +291,41 @@ func TestReadAndFileConversion(t *testing.T) {
 	}
 	has(t, eir(t, 2, "x", "convert", "-", "--to", "peppol"), "--to needs a file")
 	has(t, eir(t, 0, "", "check", in, "--rules-at", "2027-03-01"), "Rules of 2027-03-01")
+}
+
+func TestValidateIsTheName(t *testing.T) {
+	dir, _ := setup(t)
+	f := func(n string) string { return filepath.Join(dir, n) }
+	has(t, eir(t, 0, "", "validate", f("in/ok.xml")), "no errors")
+	has(t, eir(t, 1, "", "validate", f("in")), "2 errors")
+	has(t, eir(t, 0, "", "validate", f("a.json")), "no errors") // invoice JSON, tested without creating a document
+	has(t, eir(t, 0, "", "help"), "eir validate", "eir identifiers check")
+	if strings.Contains(eir(t, 0, "", "help"), "eir check") {
+		t.Fatal("the help still names the old command")
+	}
+	has(t, eir(t, 2, "", f("in/ok.xml")), "eir validate")
+}
+
+func TestData(t *testing.T) {
+	setup(t)
+	has(t, eir(t, 2, "", "countries"), "needs an API key")
+	t.Setenv("EIR_KEY", "eir_good")
+	has(t, eir(t, 0, "", "countries"), "Germany", "upcoming", "2027-01-01", "xrechnung, zugferd")
+	has(t, eir(t, 0, "", "countries", "DE"), "Three steps.", "Issue e-invoices.", "BMF", "https://example.org", "2026-12-26")
+	has(t, eir(t, 0, "", "countries", "--json"), `"data"`, `"next_deadline"`)
+	has(t, eir(t, 0, "", "deadlines"), "2027-01-01", "Germany", "mandate", "Issue e-invoices.")
+	has(t, eir(t, 0, "", "deadlines", "de", "--from", "2027-01-01", "--to", "2027-12-31", "--json"), "2027-01-012027-12-31")
+	has(t, eir(t, 0, "", "deadlines", "--next"), "2027-01-01")
+	has(t, eir(t, 0, "", "changes", "--since", "2026-12-01"), "Changed since 2026-12-01.")
+	has(t, eir(t, 0, "", "formats"), "XRechnung 3.0", "EDIFACT", "yes", "DE")
+	has(t, eir(t, 0, "", "formats", "xrechnung"), "ubl, cii", "en16931, xrechnung", "/guides/formats/xrechnung")
+	has(t, eir(t, 0, "", "rulesets"), "3.0.22", "273", "3.1.0 from 2027-02-22")
+	has(t, eir(t, 0, "", "rulesets", "peppol"), "The Peppol rules.")
+	has(t, eir(t, 0, "", "codes"), "units", "2162")
+	has(t, eir(t, 0, "", "codes", "units", "--search", "hour"), "HUR", "hour hour")
+	eir(t, 2, "", "codes", "--search", "hour")
+	has(t, eir(t, 2, "", "codes", "nope"), "Unknown.")
+	has(t, eir(t, 0, "", "identifiers", "check", "iban", "DE75", "5121"), "well formed", "checksum")
+	has(t, eir(t, 1, "", "identifiers", "check", "iban", "DE00"), "Too short.")
+	eir(t, 2, "", "identifiers", "iban", "DE00")
 }

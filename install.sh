@@ -39,7 +39,7 @@ main() {
   mv "$tmp/$file" "$dir/eir"
   echo "Installed $("$dir/eir" version) in $dir"
   case ":$PATH:" in
-    *":$dir:"*) echo 'Try it: eir check invoice.xml' ;;
+    *":$dir:"*) echo 'Try it: eir validate invoice.xml' ;;
     *)
       echo "$dir is not in your PATH yet. Add this line to your shell profile (~/.bashrc or ~/.zshrc) and open a new terminal:"
       echo "  export PATH=\"$dir:\$PATH\"" ;;

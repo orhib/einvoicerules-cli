@@ -22,14 +22,17 @@ irm https://einvoicerules.com/install.ps1 | iex
 
 With Go: `go install github.com/orhib/einvoicerules-cli/cmd/eir@latest`. Or download a file from the [releases](https://github.com/orhib/einvoicerules-cli/releases). Run the same command again to update.
 
-## Check invoices
+## Validate invoices
 
 ```sh
-eir check invoice.xml
-eir check invoices/            # every XML and PDF in the folder
-eir check --lang de invoice.pdf
-eir check --rules-at 2027-03-01 invoice.xml   # with the rules in force on that day
+eir validate invoice.xml
+eir validate invoices/            # every XML and PDF in the folder
+eir validate --lang de invoice.pdf
+eir validate --rules-at 2027-03-01 invoice.xml   # with the rules in force on that day
+eir validate invoice.json         # invoice JSON, tested before you create from it
 ```
+
+The command was called `check` up to v1.3; that name still works.
 
 ```
 ✗ invoice.xml: 1 error  EN 16931 (European standard), XRechnung 3.0 (Germany)
@@ -59,7 +62,7 @@ eir read invoice.xml -o invoice.pdf      # a readable PDF page with the XML atta
 eir read invoice.xml --json              # also the totals in the file and what has no place in the JSON
 ```
 
-It reads XRechnung, Peppol and other EN 16931 files (UBL or CII), ZUGFeRD / Factur-X PDFs and Polish KSeF FA(3) files. The amounts are the ones written in the file. The file is not checked here; use `eir check` for that.
+It reads XRechnung, Peppol and other EN 16931 files (UBL or CII), ZUGFeRD / Factur-X PDFs and Polish KSeF FA(3) files. The amounts are the ones written in the file. The file is not checked here; use `eir validate` for that.
 
 ## Turn an invoice into another format
 
@@ -69,6 +72,24 @@ eir convert invoice.xml --to peppol      # writes invoice.peppol.xml
 ```
 
 The file is read, written in the new format (`xrechnung`, `peppol`, `zugferd` or `ksef`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `source`. This counts as a created document.
+
+## Countries, formats and codes
+
+These commands read the data API and need an API key; a free one is enough. Each has the name of the API collection it reads.
+
+```sh
+eir countries                     # the countries we follow, with their next deadline
+eir countries de                  # everything on one country, with sources
+eir deadlines                     # upcoming deadlines of all countries
+eir deadlines de --next           # the next one for Germany
+eir changes --since 2026-12-01    # what changed in the country data
+eir formats                       # the formats and what the API does with each
+eir rulesets                      # rule sets, the release in force and the ones to come
+eir codes units --search hour     # codes of one list
+eir identifiers check iban "DE75 5121 0800 1245 1261 99"
+```
+
+Add `--json` to any of them for the API's answer as it is. `eir identifiers check` exits with 1 when the number is not well formed.
 
 ## API key
 
