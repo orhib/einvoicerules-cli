@@ -39,7 +39,17 @@ type report struct {
 	Findings     []finding `json:"findings"`
 }
 
+// pageInfo says how far an invoice read from its pages (a PDF without XML, a scan, photos) can be trusted.
+type pageInfo struct {
+	Level    string   `json:"level"` // checked or review
+	Review   []string `json:"review"`
+	Problems []string `json:"problems"`
+}
+
 type converted struct {
+	Read struct {
+		Page *pageInfo `json:"page"`
+	} `json:"read"` // only from a file
 	XML    string `json:"xml"`
 	PDF    []byte `json:"pdf"` // base64 in the answer; only for the format zugferd
 	Totals struct {
@@ -53,6 +63,7 @@ type converted struct {
 type readResult struct {
 	Invoice      json.RawMessage `json:"invoice"`
 	NotReadCount int             `json:"not_read_count"`
+	Page         *pageInfo       `json:"page"` // only when the pages were read
 }
 
 type ruleInfo struct {
@@ -95,7 +106,7 @@ func newClient(key, lang string) *client {
 		base = "https://einvoicerules.com"
 	}
 	return &client{base: base, key: key, lang: lang, http: &http.Client{
-		Timeout: 60 * time.Second,
+		Timeout: 150 * time.Second, // reading an invoice from its pages takes a while
 		// The key must not follow a redirect to another address.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
@@ -152,24 +163,31 @@ func (c *client) do(method, path, contentType, accept string, body io.Reader) ([
 
 // fileForm puts a file of up to 10 MB and extra fields into a form.
 func fileForm(path string, fields map[string]string) (*bytes.Buffer, string, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, "", err
-	}
-	if info.Size() > maxFile {
-		return nil, "", fmt.Errorf("the file is larger than 10 MB")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, "", err
-	}
+	return filesForm([]string{path}, fields)
+}
+
+// filesForm puts files of up to 10 MB each into the field file. Several are the pages of one invoice, in their order.
+func filesForm(paths []string, fields map[string]string) (*bytes.Buffer, string, error) {
 	body := &bytes.Buffer{}
 	form := multipart.NewWriter(body)
-	part, err := form.CreateFormFile("file", filepath.Base(path))
-	if err != nil {
-		return nil, "", err
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, "", err
+		}
+		if info.Size() > maxFile {
+			return nil, "", fmt.Errorf("the file is larger than 10 MB")
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, "", err
+		}
+		part, err := form.CreateFormFile("file", filepath.Base(path))
+		if err != nil {
+			return nil, "", err
+		}
+		part.Write(data)
 	}
-	part.Write(data)
 	for k, v := range fields {
 		form.WriteField(k, v)
 	}
@@ -211,32 +229,40 @@ func (c *client) validate(path, rulesAt string) (json.RawMessage, *report, error
 }
 
 // read returns the data of an e-invoice as JSON.
-func (c *client) read(path string) (json.RawMessage, *readResult, error) {
-	body, kind, err := fileForm(path, nil)
+// Several paths are images of the pages of one invoice. source is auto, xml or page; empty leaves it to the API.
+func (c *client) read(paths []string, source string) (json.RawMessage, *readResult, error) {
+	body, kind, err := filesForm(paths, nil)
 	if err != nil {
 		return nil, nil, err
 	}
+	target := "/api/v1/invoices/read"
+	if source != "" {
+		target += "?source=" + url.QueryEscape(source)
+	}
 	res := &readResult{}
-	raw, err := c.call("POST", "/api/v1/read", kind, body, res)
+	raw, err := c.call("POST", target, kind, body, res)
 	return raw, res, err
 }
 
-// readPDF returns a readable page of an e-invoice as PDF.
-func (c *client) readPDF(path string) ([]byte, error) {
+// render returns an e-invoice as a page a person can read: a PDF with the XML attached.
+func (c *client) render(path string) ([]byte, error) {
 	body, kind, err := fileForm(path, nil)
 	if err != nil {
 		return nil, err
 	}
-	return c.do("POST", "/api/v1/read", kind, "application/pdf", body)
+	return c.do("POST", "/api/v1/invoices/render", kind, "application/pdf", body)
 }
 
 // convertFile turns an existing e-invoice into another format.
-func (c *client) convertFile(path, format, syntax string) (json.RawMessage, *converted, error) {
+func (c *client) convertFile(paths []string, format, syntax, source string) (json.RawMessage, *converted, error) {
 	fields := map[string]string{"format": format}
 	if syntax != "" {
 		fields["syntax"] = syntax
 	}
-	body, kind, err := fileForm(path, fields)
+	if source != "" {
+		fields["source"] = source
+	}
+	body, kind, err := filesForm(paths, fields)
 	if err != nil {
 		return nil, nil, err
 	}

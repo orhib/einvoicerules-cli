@@ -33,10 +33,12 @@ Usage: eir <command> [options]
 
 Invoices:
   eir validate <file or folder>...     validate invoices (XML or PDF), or invoice JSON before you create from it
-  eir read <invoice.xml or .pdf>       print the invoice data as JSON, or save a readable PDF with -o file.pdf
+  eir read <invoice.xml or .pdf>       print the invoice data as JSON. With an API key also from a PDF without XML,
+                                       a scan or photos of the pages: eir read page1.jpg page2.jpg
   eir create <invoice.json>            create an e-invoice from JSON; the format is named in the JSON
-  eir convert <invoice.xml> --to <f>   turn an e-invoice into another format: xrechnung, peppol, zugferd, ksef,
-                                       nlcius, hr-cius, ubl or cii
+  eir render <invoice.xml>             save the e-invoice as a PDF a person can read, with the XML attached
+  eir convert <file> --to <format>     turn an invoice into another format: xrechnung, peppol, zugferd, ksef,
+                                       nlcius, hr-cius, ubl or cii. Takes every file read takes.
   eir rule <rule ID>                   explain a rule, such as BR-DE-15
 
 Countries, formats and codes (these need an API key; a free one is enough):
@@ -65,12 +67,15 @@ Options:
   --since <day>     changes: only changes from that day on
   --search <text>   codes: only codes whose code or name contains the text
   --syntax <s>      convert: ubl or cii, for the formats that have both (xrechnung, nlcius)
-  -o <file>         read, create, convert: where to write the file, or - for standard output
-  --force           read, create, convert: overwrite an existing file
+  --source <s>      read, convert: auto (default: the XML of the file, else its pages), xml (never the
+                    pages) or page (always the pages). Pages are read by a language model.
+  -o <file>         read, create, render, convert: where to write the file, or - for standard output
+  --force           read, create, render, convert: overwrite an existing file
 
 Exit codes: 0 no errors, 1 an invoice has errors or an identifier is not well formed, 2 something could not be done.
 
-Files are sent to einvoicerules.com, validated in memory and not stored.
+Files are sent to einvoicerules.com, processed in memory and not stored. A file without invoice XML is passed on
+to a language model to be read, only with an API key and never with --source xml.
 Without an API key you can validate a few files a day. Get a free key: https://einvoicerules.com/account
 Docs: https://einvoicerules.com/tools
 `
@@ -84,7 +89,7 @@ type app struct {
 	force          bool
 	output         string
 	rulesAt, to    string
-	syntax         string
+	syntax, source string
 	from, since    string
 	search         string
 	next           bool
@@ -107,6 +112,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	fs.StringVar(&a.rulesAt, "rules-at", "", "")
 	fs.StringVar(&a.to, "to", "", "")
 	fs.StringVar(&a.syntax, "syntax", "", "")
+	fs.StringVar(&a.source, "source", "", "")
 	fs.StringVar(&a.from, "from", "", "")
 	fs.StringVar(&a.since, "since", "", "")
 	fs.StringVar(&a.search, "search", "", "")
@@ -158,6 +164,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return a.validate(rest)
 	case "read":
 		return a.read(rest)
+	case "render":
+		return a.render(rest)
 	case "create":
 		if a.to != "" {
 			return a.fail("--to turns a file into another format. For example: eir convert invoice.xml --to zugferd")
@@ -375,7 +383,10 @@ func (a *app) printFindings(findings []finding) {
 }
 
 func (a *app) convert(args []string, cmd string) int {
-	if len(args) != 1 {
+	if a.source != "" && a.to == "" {
+		return a.fail("--source goes with --to: it says where a file's invoice is taken from.")
+	}
+	if len(args) < 1 || (len(args) > 1 && a.to == "") { // several files are the pages of one invoice
 		if cmd == "convert" {
 			return a.fail("Which file? For example: eir convert invoice.xml --to zugferd")
 		}
@@ -420,7 +431,7 @@ func (a *app) convert(args []string, cmd string) int {
 	var raw json.RawMessage
 	var res *converted
 	if a.to != "" {
-		raw, res, err = a.api.convertFile(args[0], a.to, a.syntax)
+		raw, res, err = a.api.convertFile(args, a.to, a.syntax, a.source)
 	} else {
 		raw, res, err = a.api.create(data)
 	}
@@ -463,13 +474,75 @@ func (a *app) convert(args []string, cmd string) int {
 	fmt.Fprintf(a.out, "%s %s\n    %s\n", a.green("✓"), a.bold(clean(target)),
 		fmt.Sprintf(a.t("Net %s, VAT %s, amount due %s"), clean(res.Totals.Net), clean(res.Totals.VAT), clean(res.Totals.Due)))
 	a.printFindings(res.Warnings)
+	a.printPage(res.Read.Page)
 	return exitOK
 }
 
-// read prints the data of an e-invoice as JSON, or saves it as a readable PDF when -o ends in .pdf.
-func (a *app) read(args []string) int {
+// printPage says how far an invoice read from its pages can be trusted. It goes to the error stream, beside the data.
+func (a *app) printPage(p *pageInfo) {
+	if p == nil {
+		return
+	}
+	if p.Level == "checked" {
+		fmt.Fprintln(a.err, a.t("Read from the pages and checked: the lines add up to the printed totals."))
+	} else {
+		fmt.Fprintln(a.err, a.yellow(a.t("Read from the pages. Compare it with the original before you use it.")))
+	}
+	for _, problem := range p.Problems {
+		fmt.Fprintf(a.err, "    %s\n", clean(problem))
+	}
+	if len(p.Review) > 0 {
+		fmt.Fprintf(a.err, "    "+a.t("Compare with the original: %s")+"\n", clean(strings.Join(p.Review, ", ")))
+	}
+}
+
+// render saves an e-invoice as a PDF a person can read, with the XML attached. Nothing in it is checked or rewritten.
+func (a *app) render(args []string) int {
 	if len(args) != 1 {
+		return a.fail("Which file? For example: eir render invoice.xml")
+	}
+	target := a.output
+	if target == "" {
+		target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + ".pdf"
+		if target == args[0] { // a ZUGFeRD PDF: invoice.page.pdf
+			target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + ".page.pdf"
+		}
+	}
+	if target != "-" && !a.force {
+		if _, err := os.Stat(target); err == nil {
+			return a.fail(a.t("%s already exists. Use --force to overwrite it, or -o to choose another name."), clean(target))
+		}
+	}
+	page, err := a.api.render(args[0])
+	if err != nil {
+		var e *apiError
+		if errors.As(err, &e) && a.asJSON && len(e.Raw) > 0 {
+			a.printRaw(e.Raw)
+			return exitFailed
+		}
+		return a.fail("%v", err)
+	}
+	if target == "-" {
+		if _, err := a.out.Write(page); err != nil {
+			return a.fail("%v", err)
+		}
+		return exitOK
+	}
+	if err := os.WriteFile(target, page, 0o644); err != nil {
+		return a.fail("%v", err)
+	}
+	fmt.Fprintf(a.out, "%s %s\n", a.green("✓"), a.bold(clean(target)))
+	return exitOK
+}
+
+// read prints the data of an invoice as JSON. Several files are images of the pages of one invoice.
+// With -o ending in .pdf it renders, as it did before render had its own name.
+func (a *app) read(args []string) int {
+	if len(args) < 1 {
 		return a.fail("Which file? For example: eir read invoice.xml")
+	}
+	if strings.EqualFold(filepath.Ext(a.output), ".pdf") {
+		return a.render(args)
 	}
 	target := a.output
 	if target == "" {
@@ -488,18 +561,7 @@ func (a *app) read(args []string) int {
 		}
 		return a.fail("%v", err)
 	}
-	if strings.EqualFold(filepath.Ext(target), ".pdf") {
-		page, err := a.api.readPDF(args[0])
-		if err != nil {
-			return failed(err)
-		}
-		if err := os.WriteFile(target, page, 0o644); err != nil {
-			return a.fail("%v", err)
-		}
-		fmt.Fprintf(a.out, "%s %s\n", a.green("✓"), a.bold(clean(target)))
-		return exitOK
-	}
-	raw, res, err := a.api.read(args[0])
+	raw, res, err := a.api.read(args, a.source)
 	if err != nil {
 		return failed(err)
 	}
@@ -514,6 +576,7 @@ func (a *app) read(args []string) int {
 	if res.NotReadCount > 0 {
 		fmt.Fprintf(a.err, a.t("%d elements of the file have no place in this JSON. Add --json to see them.")+"\n", res.NotReadCount)
 	}
+	a.printPage(res.Page)
 	if target == "-" {
 		if _, err := a.out.Write(pretty.Bytes()); err != nil {
 			return a.fail("%v", err)

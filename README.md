@@ -58,11 +58,31 @@ The [API docs](https://einvoicerules.com/docs#fields) list all JSON fields. [exa
 
 ```sh
 eir read invoice.xml                     # the invoice data as JSON
-eir read invoice.xml -o invoice.pdf      # a readable PDF page with the XML attached
 eir read invoice.xml --json              # also the totals in the file and what has no place in the JSON
 ```
 
 It reads XRechnung, Peppol and other EN 16931 files (UBL or CII), ZUGFeRD / Factur-X PDFs and Polish KSeF FA(3) files. The amounts are the ones written in the file. The file is not checked here; use `eir validate` for that.
+
+### A PDF without XML, a scan or photos
+
+With an API key, `read` also takes an invoice that is only pages. A language model reads them into the same JSON.
+
+```sh
+eir read invoice.pdf                     # a PDF without XML, up to 5 pages
+eir read page1.jpg page2.jpg             # photos of a paper invoice, one per page, up to 5
+eir read invoice.pdf --source xml        # never read pages: a file without XML is refused
+```
+
+A page is a reading, not exact data, so `eir` says how far to trust it: *checked* when the lines add up to the printed totals and two independent readings agree, otherwise which fields to compare with the original. `--json` shows the details under `page`. These reads have their own monthly limit, and you can switch them off for your account at [einvoicerules.com/account](https://einvoicerules.com/account).
+
+## Render an invoice as PDF
+
+```sh
+eir render invoice.xml                   # writes invoice.pdf: a readable page with the XML attached
+eir render invoice.xml -o page.pdf
+```
+
+The page shows the invoice as it is in the file; nothing is checked or rewritten. It is a copy for reading and filing, not a ZUGFeRD file. (`eir read invoice.xml -o invoice.pdf` still does the same.)
 
 ## Turn an invoice into another format
 
@@ -70,9 +90,10 @@ It reads XRechnung, Peppol and other EN 16931 files (UBL or CII), ZUGFeRD / Fact
 eir convert xrechnung.xml --to zugferd   # writes xrechnung.pdf
 eir convert invoice.xml --to peppol      # writes invoice.peppol.xml
 eir convert invoice.xml --to xrechnung --syntax cii
+eir convert invoice.pdf --to xrechnung   # from a PDF without XML, with an API key
 ```
 
-The file is read, written in the new format (`xrechnung`, `peppol`, `zugferd`, `ksef`, `nlcius`, `hr-cius`, `ubl` or `cii`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `source`. This counts as a created document.
+The file is read, written in the new format (`xrechnung`, `peppol`, `zugferd`, `ksef`, `nlcius`, `hr-cius`, `ubl` or `cii`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `read`. This counts as a created document.
 
 ## Countries, formats and codes
 

@@ -35,13 +35,23 @@ func setup(t *testing.T) (dir string, calls *atomic.Int32) {
 			io.WriteString(w, `{"plan":"free","used":3,"quota":100,"remaining":97}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/rules/"):
 			fmt.Fprintf(w, `{"id":"BR-DE-15","slug":"BR-DE-15","title":"T-%s","summary":"S","fix":"F"}`, r.Header.Get("Accept-Language"))
-		case r.URL.Path == "/api/v1/read" && strings.Contains(string(body), "text"):
+		case (r.URL.Path == "/api/v1/invoices/read" || r.URL.Path == "/api/v1/invoices/render") && strings.Contains(string(body), "text"):
 			w.WriteHeader(422)
 			io.WriteString(w, `{"error":"invalid_input","message":"Not an invoice."}`)
-		case r.URL.Path == "/api/v1/read" && r.Header.Get("Accept") == "application/pdf":
+		case r.URL.Path == "/api/v1/invoices/render" && r.Header.Get("Accept") == "application/pdf":
 			io.WriteString(w, "%PDF-page")
-		case r.URL.Path == "/api/v1/read":
+		case r.URL.Path == "/api/v1/invoices/read" && r.URL.Query().Get("source") == "xml":
+			w.WriteHeader(422)
+			io.WriteString(w, `{"error":"invalid_input","message":"No XML in the file."}`)
+		case r.URL.Path == "/api/v1/invoices/read" && strings.Count(string(body), `name="file"`) > 1:
+			fmt.Fprintf(w, `{"source":"page","invoice":{"number":"7"},"not_read_count":0,"page":{"level":"review","review":["number","due_date"],"problems":["The lines add up to 9, the page prints 10."],"pages":%d}}`,
+				strings.Count(string(body), `name="file"`))
+		case r.URL.Path == "/api/v1/invoices/read" && r.URL.Query().Get("source") == "page":
+			io.WriteString(w, `{"source":"page","invoice":{"number":"7"},"not_read_count":0,"page":{"level":"checked","review":[],"problems":[]}}`)
+		case r.URL.Path == "/api/v1/invoices/read":
 			io.WriteString(w, `{"syntax":"CII","invoice":{"number":"42"},"not_read_count":3}`)
+		case r.URL.Path == "/api/v1/invoices/convert" && strings.Contains(string(body), `name="source"`):
+			io.WriteString(w, `{"xml":"<FromPages/>","read":{"source":"page","page":{"level":"review","review":["number"],"problems":[]}},"totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case r.URL.Path == "/api/v1/invoices/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart") && strings.Contains(string(body), "zugferd"):
 			io.WriteString(w, `{"xml":"<CII/>","pdf":"JVBERi1mcm9tLWZpbGU=","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case r.URL.Path == "/api/v1/invoices/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart"):
@@ -280,6 +290,32 @@ func TestReadAndFileConversion(t *testing.T) {
 	}
 	has(t, eir(t, 2, "", "read", filepath.Join(dir, "text.xml")), "Not an invoice.")
 	has(t, eir(t, 2, "", "read"), "Which file?")
+
+	// render is the name for the PDF page; without -o it is written beside the file
+	has(t, eir(t, 0, "", "render", in), "ok.pdf")
+	if b, _ := os.ReadFile(filepath.Join(dir, "in", "ok.pdf")); string(b) != "%PDF-page" {
+		t.Fatalf("rendered: %q", b)
+	}
+	has(t, eir(t, 2, "", "render", in), "already exists")
+	if got := eir(t, 0, "", "render", in, "-o", "-"); got != "%PDF-page" {
+		t.Fatalf("rendered to standard output: %q", got)
+	}
+	has(t, eir(t, 2, "", "render", filepath.Join(dir, "text.xml")), "Not an invoice.")
+	has(t, eir(t, 2, "", "render"), "eir render invoice.xml")
+	os.Remove(filepath.Join(dir, "in", "ok.pdf"))
+
+	// pages: the source option, several images of one invoice, and how far the reading can be trusted
+	has(t, eir(t, 0, "", "read", in, "--source", "page"), `"number": "7"`, "Read from the pages and checked")
+	has(t, eir(t, 2, "", "read", in, "--source", "xml"), "No XML in the file.")
+	has(t, eir(t, 0, "", "read", in, in), `"number": "7"`, "Compare it with the original", "The lines add up to 9", "Compare with the original: number, due_date")
+	has(t, eir(t, 0, "", "read", in, in, in, "--json"), `"pages": 3`)
+	has(t, eir(t, 0, "", "read", in, in, "--lang", "de"), "Mit dem Original vergleichen: number, due_date")
+	has(t, eir(t, 0, "", "convert", in, in, "--to", "xrechnung", "--source", "page", "-o", filepath.Join(dir, "pages.xml")), "pages.xml", "Compare with the original: number")
+	if b, _ := os.ReadFile(filepath.Join(dir, "pages.xml")); string(b) != "<FromPages/>" {
+		t.Fatalf("converted from pages: %q", b)
+	}
+	has(t, eir(t, 2, "", "create", in, "--source", "page"), "--source goes with --to")
+	has(t, eir(t, 2, "", "create", in, in), "Which file?")
 
 	has(t, eir(t, 0, "", "convert", in, "--to", "zugferd"), "ok.pdf")
 	if b, _ := os.ReadFile(filepath.Join(dir, "in", "ok.pdf")); string(b) != "%PDF-from-file" {
