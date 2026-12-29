@@ -217,7 +217,7 @@ func (a *app) processRun(name string, paths []string) int {
 				a.printPage(res.Page)
 			}
 		case s.Step == "create" && s.OK:
-			res := &converted{}
+			res := &created{}
 			if json.Unmarshal(s.Result, res) == nil {
 				made = true
 				if len(res.PDF) > 0 {

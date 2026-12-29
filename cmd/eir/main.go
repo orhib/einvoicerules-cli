@@ -181,12 +181,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	case "render":
 		return a.render(rest)
 	case "create":
-		if a.to != "" {
-			return a.fail(noConvert)
-		}
 		return a.create(rest)
-	case "convert": // a command until v1.5
-		return a.fail(noConvert)
 	case "process", "processes":
 		return a.process(rest)
 	case "rule":
@@ -223,10 +218,6 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 	return a.fail("Unknown command %q. Run \"eir help\" to see all commands.", cmd)
 }
-
-const noConvert = "eir convert and --to are gone: the API has no convert step. A file into another format is two steps:\n" +
-	"  eir read invoice.xml | eir create - --format zugferd -o invoice.pdf\n" +
-	"or one call to a process you saved: eir process run <name> invoice.xml"
 
 func (a *app) fail(format string, v ...any) int {
 	fmt.Fprintf(a.err, format+"\n", v...)

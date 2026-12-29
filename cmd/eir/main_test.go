@@ -346,9 +346,7 @@ func TestReadAndFileConversion(t *testing.T) {
 		t.Fatalf("piped: %q", b)
 	}
 	has(t, eir(t, 2, "{", "create", "-", "--format", "peppol"), "not JSON")
-	for _, old := range [][]string{{"convert", in, "--to", "peppol"}, {"create", in, "--to", "peppol"}, {"convert", in}} {
-		has(t, eir(t, 2, "", old...), "eir read invoice.xml | eir create - --format zugferd", "eir process run")
-	}
+	has(t, eir(t, 2, "", "convert", in), "Unknown command") // gone since v1.6
 	has(t, eir(t, 0, "", "check", in, "--rules-at", "2027-03-01"), "Rules of 2027-03-01")
 }
 

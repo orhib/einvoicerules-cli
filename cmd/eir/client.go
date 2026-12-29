@@ -46,7 +46,7 @@ type pageInfo struct {
 	Problems []string `json:"problems"`
 }
 
-type converted struct {
+type created struct {
 	XML    string `json:"xml"`
 	PDF    []byte `json:"pdf"` // base64 in the answer; only for the format zugferd
 	Totals struct {
@@ -236,8 +236,8 @@ func (c *client) render(path string) ([]byte, error) {
 }
 
 // create makes an e-invoice from invoice JSON.
-func (c *client) create(data []byte) (json.RawMessage, *converted, error) {
-	res := &converted{}
+func (c *client) create(data []byte) (json.RawMessage, *created, error) {
+	res := &created{}
 	raw, err := c.call("POST", "/api/v1/invoices/create", "application/json", bytes.NewReader(data), res)
 	return raw, res, err
 }
