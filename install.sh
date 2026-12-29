@@ -1,7 +1,7 @@
 #!/bin/sh
-# Installs eir, the involayer.com command line tool, on Linux and macOS.
+# Installs invo, the involayer.com command line tool, on Linux and macOS.
 #   curl -fsSL https://involayer.com/install.sh | sh
-# Options: EIR_VERSION=v1.0.0 (default: latest), EIR_INSTALL_DIR=/some/folder
+# Options: INVO_VERSION=v1.0.0 (default: latest), INVO_INSTALL_DIR=/some/folder
 # Source: https://github.com/orhib/involayer-cli
 set -eu
 
@@ -17,10 +17,10 @@ main() {
     aarch64 | arm64) arch=arm64 ;;
     *) fail "There is no download for this processor: $(uname -m)" ;;
   esac
-  file="eir-$os-$arch"
-  if [ -n "${EIR_VERSION:-}" ]; then url="$repo/download/$EIR_VERSION"; else url="$repo/latest/download"; fi
+  file="invo-$os-$arch"
+  if [ -n "${INVO_VERSION:-}" ]; then url="$repo/download/$INVO_VERSION"; else url="$repo/latest/download"; fi
 
-  if [ -n "${EIR_INSTALL_DIR:-}" ]; then dir=$EIR_INSTALL_DIR
+  if [ -n "${INVO_INSTALL_DIR:-}" ]; then dir=$INVO_INSTALL_DIR
   elif [ "$(id -u)" = 0 ]; then dir=/usr/local/bin
   else dir="$HOME/.local/bin"; fi
 
@@ -36,10 +36,10 @@ main() {
 
   mkdir -p "$dir"
   chmod 755 "$tmp/$file"
-  mv "$tmp/$file" "$dir/eir"
-  echo "Installed $("$dir/eir" version) in $dir"
+  mv "$tmp/$file" "$dir/invo"
+  echo "Installed $("$dir/invo" version) in $dir"
   case ":$PATH:" in
-    *":$dir:"*) echo 'Try it: eir validate invoice.xml' ;;
+    *":$dir:"*) echo 'Try it: invo validate invoice.xml' ;;
     *)
       echo "$dir is not in your PATH yet. Add this line to your shell profile (~/.bashrc or ~/.zshrc) and open a new terminal:"
       echo "  export PATH=\"$dir:\$PATH\"" ;;

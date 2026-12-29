@@ -85,7 +85,7 @@ func (a *app) get(path string, q url.Values, into any) (code int, done bool) {
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	raw, err := a.api.call("GET", "/api/v1"+path, "", nil, into)
+	raw, err := a.api.call("GET", "/v1"+path, "", nil, into)
 	if err != nil {
 		var e *apiError
 		if errors.As(err, &e) && a.asJSON && len(e.Raw) > 0 {
@@ -151,7 +151,7 @@ func (a *app) printDeadline(d deadline, withCountry bool) {
 }
 
 func (a *app) countries(args []string) int {
-	which, ok := a.one(args, "eir countries de")
+	which, ok := a.one(args, "invo countries de")
 	if !ok {
 		return exitFailed
 	}
@@ -188,7 +188,7 @@ func (a *app) countries(args []string) int {
 }
 
 func (a *app) deadlines(args []string) int {
-	which, ok := a.one(args, "eir deadlines de")
+	which, ok := a.one(args, "invo deadlines de")
 	if !ok {
 		return exitFailed
 	}
@@ -221,7 +221,7 @@ func (a *app) deadlines(args []string) int {
 }
 
 func (a *app) changes(args []string) int {
-	which, ok := a.one(args, "eir changes de --since 2026-12-01")
+	which, ok := a.one(args, "invo changes de --since 2026-12-01")
 	if !ok {
 		return exitFailed
 	}
@@ -248,7 +248,7 @@ func (a *app) changes(args []string) int {
 }
 
 func (a *app) formats(args []string) int {
-	which, ok := a.one(args, "eir formats xrechnung")
+	which, ok := a.one(args, "invo formats xrechnung")
 	if !ok {
 		return exitFailed
 	}
@@ -278,7 +278,7 @@ func (a *app) formats(args []string) int {
 }
 
 func (a *app) rulesets(args []string) int {
-	which, ok := a.one(args, "eir rulesets peppol")
+	which, ok := a.one(args, "invo rulesets peppol")
 	if !ok {
 		return exitFailed
 	}
@@ -309,14 +309,14 @@ func (a *app) rulesets(args []string) int {
 }
 
 func (a *app) codes(args []string) int {
-	which, ok := a.one(args, "eir codes units --search hour")
+	which, ok := a.one(args, "invo codes units --search hour")
 	if !ok {
 		return exitFailed
 	}
 	q := url.Values{}
 	if a.search != "" {
 		if which == "" {
-			return a.fail("--search needs a list. For example: eir codes units --search hour")
+			return a.fail("--search needs a list. For example: invo codes units --search hour")
 		}
 		q.Set("search", a.search)
 	}
@@ -342,7 +342,7 @@ func (a *app) codes(args []string) int {
 // identifiers has one action, as in the API: check.
 func (a *app) identifiers(args []string) int {
 	if len(args) < 3 || args[0] != "check" {
-		return a.fail("For example: eir identifiers check iban \"DE75 5121 0800 1245 1261 99\"")
+		return a.fail("For example: invo identifiers check iban \"DE75 5121 0800 1245 1261 99\"")
 	}
 	body, _ := json.Marshal(map[string]string{"type": strings.ToLower(args[1]), "value": strings.Join(args[2:], " ")})
 	var res struct {
@@ -352,7 +352,7 @@ func (a *app) identifiers(args []string) int {
 		Checked string `json:"checked"`
 		Message string `json:"message"`
 	}
-	raw, err := a.api.call("POST", "/api/v1/identifiers/check", "application/json", bytes.NewReader(body), &res)
+	raw, err := a.api.call("POST", "/v1/identifiers/check", "application/json", bytes.NewReader(body), &res)
 	if err != nil {
 		var e *apiError
 		if errors.As(err, &e) && a.asJSON && len(e.Raw) > 0 {

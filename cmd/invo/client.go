@@ -97,10 +97,13 @@ type networkError struct{ err error }
 
 func (e *networkError) Error() string { return "No connection to the API: " + e.err.Error() }
 
+// site is where the pages are: rule explanations, the account, the docs. The API has its own host.
+const site = "https://involayer.com"
+
 func newClient(key, lang string) *client {
-	base := strings.TrimRight(os.Getenv("EIR_API_URL"), "/")
+	base := strings.TrimRight(os.Getenv("INVO_API_URL"), "/")
 	if base == "" {
-		base = "https://einvoicerules.com"
+		base = "https://api.involayer.com"
 	}
 	return &client{base: base, key: key, lang: lang, http: &http.Client{
 		Timeout: 150 * time.Second, // reading an invoice from its pages takes a while
@@ -126,7 +129,7 @@ func (c *client) do(method, path, contentType, accept string, body io.Reader) ([
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "eir/"+version)
+	req.Header.Set("User-Agent", "invo/"+version)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", c.lang)
 	if contentType != "" {
@@ -195,13 +198,13 @@ func filesForm(paths []string, fields map[string]string) (*bytes.Buffer, string,
 // validate checks an e-invoice file, with the rules of today or of the day rulesAt (YYYY-MM-DD).
 func (c *client) validate(path, rulesAt string) (json.RawMessage, *report, error) {
 	if strings.EqualFold(filepath.Ext(path), ".json") {
-		return nil, nil, fmt.Errorf("validate takes an e-invoice file (XML or PDF). Invoice JSON is checked when you create from it: eir create %s", filepath.Base(path))
+		return nil, nil, fmt.Errorf("validate takes an e-invoice file (XML or PDF). Invoice JSON is checked when you create from it: invo create %s", filepath.Base(path))
 	}
 	body, kind, err := fileForm(path, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	target := "/api/v1/validate"
+	target := "/v1/invoices/validate"
 	if rulesAt != "" {
 		target += "?rules_at=" + url.QueryEscape(rulesAt)
 	}
@@ -217,7 +220,7 @@ func (c *client) read(paths []string, source string) (json.RawMessage, *readResu
 	if err != nil {
 		return nil, nil, err
 	}
-	target := "/api/v1/invoices/read"
+	target := "/v1/invoices/read"
 	if source != "" {
 		target += "?source=" + url.QueryEscape(source)
 	}
@@ -232,24 +235,24 @@ func (c *client) render(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return c.do("POST", "/api/v1/invoices/render", kind, "application/pdf", body)
+	return c.do("POST", "/v1/invoices/render", kind, "application/pdf", body)
 }
 
 // create makes an e-invoice from invoice JSON.
 func (c *client) create(data []byte) (json.RawMessage, *created, error) {
 	res := &created{}
-	raw, err := c.call("POST", "/api/v1/invoices/create", "application/json", bytes.NewReader(data), res)
+	raw, err := c.call("POST", "/v1/invoices/create", "application/json", bytes.NewReader(data), res)
 	return raw, res, err
 }
 
 func (c *client) rule(id string) (json.RawMessage, *ruleInfo, error) {
 	r := &ruleInfo{}
-	raw, err := c.call("GET", "/api/v1/rules/"+url.PathEscape(id), "", nil, r)
+	raw, err := c.call("GET", "/v1/rules/"+url.PathEscape(id), "", nil, r)
 	return raw, r, err
 }
 
 func (c *client) usage() (json.RawMessage, *usageInfo, error) {
 	u := &usageInfo{}
-	raw, err := c.call("GET", "/api/v1/usage", "", nil, u)
+	raw, err := c.call("GET", "/v1/usage", "", nil, u)
 	return raw, u, err
 }

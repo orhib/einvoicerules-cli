@@ -70,12 +70,12 @@ func keyPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "eir", "key"), nil
+	return filepath.Join(dir, "invo", "key"), nil
 }
 
-// loadKey prefers EIR_KEY. A missing file only means that nobody has logged in.
+// loadKey prefers INVO_KEY. A missing file only means that nobody has logged in.
 func loadKey() (string, error) {
-	if k := strings.TrimSpace(os.Getenv("EIR_KEY")); k != "" {
+	if k := strings.TrimSpace(os.Getenv("INVO_KEY")); k != "" {
 		return k, nil
 	}
 	path, err := keyPath()
@@ -200,7 +200,7 @@ var german = map[string]string{
 	"No key entered.":                                                               "Kein API-Key eingegeben.",
 	"Key saved in %s. You have %d of %d documents left this month.":                 "Der API-Key ist in %s gespeichert. In diesem Monat sind noch %d von %d Dokumenten übrig.",
 	"The saved key is removed from this computer.":                                  "Der gespeicherte API-Key wurde von diesem Computer entfernt.",
-	"No API key saved. Run \"eir login\" first.":                                    "Es ist kein API-Key gespeichert. Führen Sie zuerst „eir login“ aus.",
+	"No API key saved. Run \"invo login\" first.":                                    "Es ist kein API-Key gespeichert. Führen Sie zuerst „invo login“ aus.",
 	"Plan %s: %d of %d documents used this month, %d left.":                         "Tarif %s: %d von %d Dokumenten in diesem Monat genutzt, %d übrig.",
 }
 
@@ -226,7 +226,7 @@ var french = map[string]string{
 	"No key entered.":                                                               "Aucune API key saisie.",
 	"Key saved in %s. You have %d of %d documents left this month.":                 "API key enregistrée dans %s. Il vous reste %d documents sur %d ce mois-ci.",
 	"The saved key is removed from this computer.":                                  "L'API key enregistrée a été supprimée de cet ordinateur.",
-	"No API key saved. Run \"eir login\" first.":                                    "Aucune API key enregistrée. Lancez d'abord « eir login ».",
+	"No API key saved. Run \"invo login\" first.":                                    "Aucune API key enregistrée. Lancez d'abord « invo login ».",
 	"Plan %s: %d of %d documents used this month, %d left.":                         "Formule %s : %d documents sur %d utilisés ce mois-ci, %d restants.",
 }
 
@@ -252,7 +252,7 @@ var polish = map[string]string{
 	"No key entered.":                                                               "Nie podano API key.",
 	"Key saved in %s. You have %d of %d documents left this month.":                 "API key zapisano w %s. Pozostałe dokumenty w tym miesiącu: %d z %d.",
 	"The saved key is removed from this computer.":                                  "Zapisany API key usunięto z tego komputera.",
-	"No API key saved. Run \"eir login\" first.":                                    "Brak zapisanego API key. Najpierw uruchom „eir login”.",
+	"No API key saved. Run \"invo login\" first.":                                    "Brak zapisanego API key. Najpierw uruchom „invo login”.",
 	"Plan %s: %d of %d documents used this month, %d left.":                         "Plan %s: wykorzystane dokumenty w tym miesiącu: %d z %d, pozostało: %d.",
 }
 

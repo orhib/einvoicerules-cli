@@ -1,4 +1,4 @@
-// eir validates and creates e-invoices from the command line with the einvoicerules.com API.
+// invo validates and creates e-invoices from the command line with the involayer.com API.
 package main
 
 import (
@@ -26,42 +26,42 @@ const (
 	exitFailed  = 2 // something could not be checked, or the command was wrong
 )
 
-const usage = `eir validates, reads and creates e-invoices: XRechnung, ZUGFeRD, Factur-X, Peppol BIS, EN 16931 and KSeF FA(3).
+const usage = `invo validates, reads and creates e-invoices: XRechnung, ZUGFeRD, Factur-X, Peppol BIS, EN 16931 and KSeF FA(3).
 The commands have the names of the API they call.
 
-Usage: eir <command> [options]
+Usage: invo <command> [options]
 
 Invoices:
-  eir validate <file or folder>...     validate e-invoices (XML or PDF)
-  eir read <invoice.xml or .pdf>       print the invoice data as JSON. With an API key also from a PDF without XML,
-                                       a scan or photos of the pages: eir read page1.jpg page2.jpg
-  eir create <invoice.json>            create an e-invoice from JSON; the format is named in the JSON
-  eir render <invoice.xml>             save the e-invoice as a PDF a person can read, with the XML attached
-  eir rule <rule ID>                   explain a rule, such as BR-DE-15
+  invo validate <file or folder>...     validate e-invoices (XML or PDF)
+  invo read <invoice.xml or .pdf>       print the invoice data as JSON. With an API key also from a PDF without XML,
+                                       a scan or photos of the pages: invo read page1.jpg page2.jpg
+  invo create <invoice.json>            create an e-invoice from JSON; the format is named in the JSON
+  invo render <invoice.xml>             save the e-invoice as a PDF a person can read, with the XML attached
+  invo rule <rule ID>                   explain a rule, such as BR-DE-15
 
-A file into another format is two steps: eir read invoice.xml | eir create - --format zugferd -o invoice.pdf
+A file into another format is two steps: invo read invoice.xml | invo create - --format zugferd -o invoice.pdf
 
 Processes (saved lists of steps that run with one call; these need an API key):
-  eir process list                     your saved processes
-  eir process show <name>              one process as JSON
-  eir process save <process.json>      save a process, or replace the one with that name
-  eir process delete <name>            remove a process
-  eir process run <name> <file>...     run it on a file, or on invoice JSON if it starts with create
+  invo process list                     your saved processes
+  invo process show <name>              one process as JSON
+  invo process save <process.json>      save a process, or replace the one with that name
+  invo process delete <name>            remove a process
+  invo process run <name> <file>...     run it on a file, or on invoice JSON if it starts with create
 
 Countries, formats and codes (these need an API key; a free one is enough):
-  eir countries [code]                 the countries we follow, or everything on one: eir countries de
-  eir deadlines [code]                 upcoming deadlines, of all countries or of one
-  eir changes [code]                   what changed in the country data
-  eir formats [code]                   the e-invoice formats and what the API does with each
-  eir rulesets [code]                  the rule sets, the release in force and the releases to come
-  eir codes [list]                     the code lists, or the codes of one: eir codes units --search hour
-  eir identifiers check <type> <value> test an IBAN, VAT ID, Leitweg-ID or other number: is it well formed?
+  invo countries [code]                 the countries we follow, or everything on one: invo countries de
+  invo deadlines [code]                 upcoming deadlines, of all countries or of one
+  invo changes [code]                   what changed in the country data
+  invo formats [code]                   the e-invoice formats and what the API does with each
+  invo rulesets [code]                  the rule sets, the release in force and the releases to come
+  invo codes [list]                     the code lists, or the codes of one: invo codes units --search hour
+  invo identifiers check <type> <value> test an IBAN, VAT ID, Leitweg-ID or other number: is it well formed?
 
 Account:
-  eir login                            save your API key on this computer
-  eir logout                           remove the saved API key
-  eir usage                            show how many documents you have left
-  eir version
+  invo login                            save your API key on this computer
+  invo logout                           remove the saved API key
+  invo usage                            show how many documents you have left
+  invo version
 
 Options:
   --lang <code>     language of the explanations: en, de, fr or pl (default: your system language,
@@ -85,10 +85,10 @@ Options:
 
 Exit codes: 0 no errors, 1 an invoice has errors or an identifier is not well formed, 2 something could not be done.
 
-Files are sent to einvoicerules.com, processed in memory and not stored. A file without invoice XML is passed on
+Files are sent to involayer.com, processed in memory and not stored. A file without invoice XML is passed on
 to a language model to be read, only with an API key and never with --source xml.
-Without an API key you can validate a few files a day. Get a free key: https://einvoicerules.com/account
-Docs: https://einvoicerules.com/tools
+Without an API key you can validate a few files a day. Get a free key: https://involayer.com/account
+Docs: https://involayer.com/tools
 `
 
 type app struct {
@@ -114,7 +114,7 @@ func main() {
 func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	a := &app{in: in, out: out, err: errOut, colour: useColour(out)}
 	lang := ""
-	fs := flag.NewFlagSet("eir", flag.ContinueOnError)
+	fs := flag.NewFlagSet("invo", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&lang, "lang", "", "")
 	fs.BoolVar(&a.asJSON, "json", false, "")
@@ -141,7 +141,7 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 				fmt.Fprint(out, usage)
 				return exitOK
 			}
-			return a.fail("%v. Run \"eir help\" to see all options.", err)
+			return a.fail("%v. Run \"invo help\" to see all options.", err)
 		}
 		if fs.NArg() == 0 {
 			break
@@ -207,16 +207,16 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	case "usage":
 		return a.usage()
 	case "version":
-		fmt.Fprintln(out, "eir", version)
+		fmt.Fprintln(out, "invo", version)
 		return exitOK
 	case "help":
 		fmt.Fprint(out, usage)
 		return exitOK
 	}
 	if _, err := os.Stat(cmd); err == nil {
-		return a.fail("Did you mean \"eir validate %s\"?", clean(cmd))
+		return a.fail("Did you mean \"invo validate %s\"?", clean(cmd))
 	}
-	return a.fail("Unknown command %q. Run \"eir help\" to see all commands.", cmd)
+	return a.fail("Unknown command %q. Run \"invo help\" to see all commands.", cmd)
 }
 
 func (a *app) fail(format string, v ...any) int {
@@ -234,7 +234,7 @@ type result struct {
 
 func (a *app) validate(paths []string) int {
 	if len(paths) == 0 {
-		return a.fail("Which files? For example: eir validate invoice.xml")
+		return a.fail("Which files? For example: invo validate invoice.xml")
 	}
 	files, err := expand(paths)
 	if err != nil {
@@ -385,7 +385,7 @@ func (a *app) printFindings(findings []finding) {
 			fmt.Fprintf(a.out, "      %s %s\n", a.t("JSON field:"), clean(f.Field))
 		}
 		if f.RuleURL != "" {
-			fmt.Fprintf(a.out, "      %s\n", a.dim(a.api.base+clean(f.RuleURL)))
+			fmt.Fprintf(a.out, "      %s\n", a.dim(site+clean(f.RuleURL)))
 		}
 	}
 	if len(findings) > 0 {
@@ -395,7 +395,7 @@ func (a *app) printFindings(findings []finding) {
 
 func (a *app) create(args []string) int {
 	if len(args) != 1 {
-		return a.fail("Which file? For example: eir create invoice.json")
+		return a.fail("Which file? For example: invo create invoice.json")
 	}
 	var data []byte
 	var err error
@@ -502,7 +502,7 @@ func (a *app) printPage(p *pageInfo) {
 // render saves an e-invoice as a PDF a person can read, with the XML attached. Nothing in it is checked or rewritten.
 func (a *app) render(args []string) int {
 	if len(args) != 1 {
-		return a.fail("Which file? For example: eir render invoice.xml")
+		return a.fail("Which file? For example: invo render invoice.xml")
 	}
 	target := a.output
 	if target == "" {
@@ -542,7 +542,7 @@ func (a *app) render(args []string) int {
 // With -o ending in .pdf it renders, as it did before render had its own name.
 func (a *app) read(args []string) int {
 	if len(args) < 1 {
-		return a.fail("Which file? For example: eir read invoice.xml")
+		return a.fail("Which file? For example: invo read invoice.xml")
 	}
 	if strings.EqualFold(filepath.Ext(a.output), ".pdf") {
 		return a.render(args)
@@ -595,7 +595,7 @@ func (a *app) read(args []string) int {
 
 func (a *app) rule(args []string) int {
 	if len(args) != 1 {
-		return a.fail("Which rule? For example: eir rule BR-DE-15")
+		return a.fail("Which rule? For example: invo rule BR-DE-15")
 	}
 	raw, r, err := a.api.rule(strings.ToUpper(args[0]))
 	if err != nil {
@@ -659,7 +659,7 @@ func (a *app) logout() int {
 
 func (a *app) usage() int {
 	if a.api.key == "" {
-		return a.fail("%s", a.t("No API key saved. Run \"eir login\" first."))
+		return a.fail("%s", a.t("No API key saved. Run \"invo login\" first."))
 	}
 	raw, u, err := a.api.usage()
 	if err != nil {

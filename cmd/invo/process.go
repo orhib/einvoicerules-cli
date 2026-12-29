@@ -17,7 +17,7 @@ type processInfo struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
 	Steps       []json.RawMessage `json:"steps"`
-	Input       string            `json:"input"` // file or invoice
+	Takes       string            `json:"takes"` // what a run has to send: file or invoice
 }
 
 type processRun struct {
@@ -31,20 +31,20 @@ type processRun struct {
 	Skipped []string `json:"skipped"`
 }
 
-const processHelp = "eir process list | show <name> | save <process.json> | delete <name> | run <name> <file>..."
+const processHelp = "invo process list | show <name> | save <process.json> | delete <name> | run <name> <file>..."
 
 func (a *app) process(args []string) int {
 	if len(args) == 0 {
 		args = []string{"list"}
 	}
 	if a.api.key == "" {
-		return a.fail("Processes belong to your account. Save your API key first: eir login")
+		return a.fail("Processes belong to your account. Save your API key first: invo login")
 	}
 	switch cmd, rest := args[0], args[1:]; {
 	case cmd == "list" && len(rest) == 0:
 		return a.processList()
 	case cmd == "show" && len(rest) == 1:
-		raw, err := a.api.do("GET", "/api/v1/processes/"+url.PathEscape(rest[0]), "", "application/json", nil)
+		raw, err := a.api.do("GET", "/v1/processes/"+url.PathEscape(rest[0]), "", "application/json", nil)
 		if err != nil {
 			return a.apiFailed(err)
 		}
@@ -52,7 +52,7 @@ func (a *app) process(args []string) int {
 	case cmd == "save" && len(rest) == 1:
 		return a.processSave(rest[0])
 	case cmd == "delete" && len(rest) == 1:
-		if _, err := a.api.do("DELETE", "/api/v1/processes/"+url.PathEscape(rest[0]), "", "application/json", nil); err != nil {
+		if _, err := a.api.do("DELETE", "/v1/processes/"+url.PathEscape(rest[0]), "", "application/json", nil); err != nil {
 			return a.apiFailed(err)
 		}
 		fmt.Fprintf(a.out, "%s %s deleted\n", a.green("✓"), a.bold(clean(rest[0])))
@@ -95,7 +95,7 @@ func (a *app) processList() int {
 	var res struct {
 		Data []processInfo `json:"data"`
 	}
-	raw, err := a.api.call("GET", "/api/v1/processes", "", nil, &res)
+	raw, err := a.api.call("GET", "/v1/processes", "", nil, &res)
 	if err != nil {
 		return a.apiFailed(err)
 	}
@@ -103,11 +103,11 @@ func (a *app) processList() int {
 		return a.printRaw(raw)
 	}
 	if len(res.Data) == 0 {
-		fmt.Fprintln(a.out, "No processes saved. Save one with: eir process save process.json")
+		fmt.Fprintln(a.out, "No processes saved. Save one with: invo process save process.json")
 		return exitOK
 	}
 	for _, p := range res.Data {
-		fmt.Fprintf(a.out, "%s  %s  (takes %s)\n", a.bold(clean(p.Name)), clean(stepNames(p.Steps)), map[bool]string{true: "invoice JSON", false: "a file"}[p.Input == "invoice"])
+		fmt.Fprintf(a.out, "%s  %s  (takes %s)\n", a.bold(clean(p.Name)), clean(stepNames(p.Steps)), map[bool]string{true: "invoice JSON", false: "a file"}[p.Takes == "invoice"])
 		if p.Description != "" {
 			fmt.Fprintf(a.out, "    %s\n", clean(p.Description))
 		}
@@ -126,10 +126,10 @@ func (a *app) processSave(path string) int {
 		return a.fail("%s is not a process: it needs JSON with name and steps.", clean(path))
 	}
 	saved := &processInfo{}
-	raw, err := a.api.call("PUT", "/api/v1/processes/"+url.PathEscape(def.Name), "application/json", bytes.NewReader(data), saved)
+	raw, err := a.api.call("PUT", "/v1/processes/"+url.PathEscape(def.Name), "application/json", bytes.NewReader(data), saved)
 	var e *apiError
 	if errors.As(err, &e) && e.Status == 404 { // not there yet
-		raw, err = a.api.call("POST", "/api/v1/processes", "application/json", bytes.NewReader(data), saved)
+		raw, err = a.api.call("POST", "/v1/processes", "application/json", bytes.NewReader(data), saved)
 	}
 	if err != nil {
 		return a.apiFailed(err)
@@ -144,7 +144,7 @@ func (a *app) processSave(path string) int {
 // processRun sends the files (or invoice JSON) through a saved process and writes what its steps made:
 // the e-invoice of create, the page of render; without either, the invoice data of read goes to standard output.
 func (a *app) processRun(name string, paths []string) int {
-	target := "/api/v1/processes/" + url.PathEscape(name) + "/run"
+	target := "/v1/processes/" + url.PathEscape(name) + "/run"
 	var body *bytes.Buffer
 	var kind string
 	if len(paths) == 1 && strings.EqualFold(filepath.Ext(paths[0]), ".json") { // a process that starts with create

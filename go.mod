@@ -1,4 +1,4 @@
-module github.com/orhib/einvoicerules-cli
+module github.com/orhib/involayer-cli
 
 go 1.26.0
 
