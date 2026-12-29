@@ -1,7 +1,7 @@
 # Installs eir, the involayer.com command line tool, on Windows.
 #   irm https://involayer.com/install.ps1 | iex
 # Options: $env:EIR_VERSION = 'v1.0.0' (default: latest), $env:EIR_INSTALL_DIR
-# Source: https://github.com/orhib/einvoicerules-cli
+# Source: https://github.com/orhib/involayer-cli
 & {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
@@ -9,7 +9,7 @@
 
   $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
   $file = "eir-windows-$arch.exe"
-  $repo = 'https://github.com/orhib/einvoicerules-cli/releases'
+  $repo = 'https://github.com/orhib/involayer-cli/releases'
   $url = if ($env:EIR_VERSION) { "$repo/download/$env:EIR_VERSION" } else { "$repo/latest/download" }
   $dir = if ($env:EIR_INSTALL_DIR) { $env:EIR_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\eir' }
 

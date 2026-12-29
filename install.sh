@@ -2,11 +2,11 @@
 # Installs eir, the involayer.com command line tool, on Linux and macOS.
 #   curl -fsSL https://involayer.com/install.sh | sh
 # Options: EIR_VERSION=v1.0.0 (default: latest), EIR_INSTALL_DIR=/some/folder
-# Source: https://github.com/orhib/einvoicerules-cli
+# Source: https://github.com/orhib/involayer-cli
 set -eu
 
 main() {
-  repo=https://github.com/orhib/einvoicerules-cli/releases
+  repo=https://github.com/orhib/involayer-cli/releases
   case "$(uname -s)" in
     Linux) os=linux ;;
     Darwin) os=darwin ;;
