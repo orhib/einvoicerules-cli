@@ -68,7 +68,7 @@ Options:
   --search <text>   codes: only codes whose code or name contains the text
   --syntax <s>      convert: ubl or cii, for the formats that have both (xrechnung, nlcius)
   --source <s>      read, convert: auto (default: the XML of the file, else its pages), xml (never the
-                    pages) or page (always the pages). Pages are read by a language model.
+                    pages) or scan (always the pages). Pages are read by a language model.
   -o <file>         read, create, render, convert: where to write the file, or - for standard output
   --force           read, create, render, convert: overwrite an existing file
 

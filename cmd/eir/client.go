@@ -48,7 +48,7 @@ type pageInfo struct {
 
 type converted struct {
 	Read struct {
-		Page *pageInfo `json:"page"`
+		Page *pageInfo `json:"scan"`
 	} `json:"read"` // only from a file
 	XML    string `json:"xml"`
 	PDF    []byte `json:"pdf"` // base64 in the answer; only for the format zugferd
@@ -63,7 +63,7 @@ type converted struct {
 type readResult struct {
 	Invoice      json.RawMessage `json:"invoice"`
 	NotReadCount int             `json:"not_read_count"`
-	Page         *pageInfo       `json:"page"` // only when the pages were read
+	Page         *pageInfo       `json:"scan"` // only when the pages were read
 }
 
 type ruleInfo struct {
