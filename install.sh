@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs eir, the einvoicerules.com command line tool, on Linux and macOS.
-#   curl -fsSL https://einvoicerules.com/install.sh | sh
+# Installs eir, the involayer.com command line tool, on Linux and macOS.
+#   curl -fsSL https://involayer.com/install.sh | sh
 # Options: EIR_VERSION=v1.0.0 (default: latest), EIR_INSTALL_DIR=/some/folder
 # Source: https://github.com/orhib/einvoicerules-cli
 set -eu
@@ -10,7 +10,7 @@ main() {
   case "$(uname -s)" in
     Linux) os=linux ;;
     Darwin) os=darwin ;;
-    *) fail "This installer is for Linux and macOS. For Windows see https://einvoicerules.com/tools" ;;
+    *) fail "This installer is for Linux and macOS. For Windows see https://involayer.com/tools" ;;
   esac
   case "$(uname -m)" in
     x86_64 | amd64) arch=amd64 ;;

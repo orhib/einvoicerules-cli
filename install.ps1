@@ -1,5 +1,5 @@
-# Installs eir, the einvoicerules.com command line tool, on Windows.
-#   irm https://einvoicerules.com/install.ps1 | iex
+# Installs eir, the involayer.com command line tool, on Windows.
+#   irm https://involayer.com/install.ps1 | iex
 # Options: $env:EIR_VERSION = 'v1.0.0' (default: latest), $env:EIR_INSTALL_DIR
 # Source: https://github.com/orhib/einvoicerules-cli
 & {
