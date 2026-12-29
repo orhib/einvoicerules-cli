@@ -49,7 +49,7 @@ type pageInfo struct {
 type converted struct {
 	Read struct {
 		Page *pageInfo `json:"scan"`
-	} `json:"read"` // only from a file
+	} `json:"-"` // filled by convertFile from the read step
 	XML    string `json:"xml"`
 	PDF    []byte `json:"pdf"` // base64 in the answer; only for the format zugferd
 	Totals struct {
@@ -195,31 +195,16 @@ func filesForm(paths []string, fields map[string]string) (*bytes.Buffer, string,
 	return body, form.FormDataContentType(), nil
 }
 
-// validate checks a file, with the rules of today or of the day rulesAt (YYYY-MM-DD).
-// A .json file is invoice JSON: the API builds it in its format and validates the result, without creating a document.
+// validate checks an e-invoice file, with the rules of today or of the day rulesAt (YYYY-MM-DD).
 func (c *client) validate(path, rulesAt string) (json.RawMessage, *report, error) {
-	var body io.Reader
-	kind, target := "application/json", "/api/v1/invoices/validate"
 	if strings.EqualFold(filepath.Ext(path), ".json") {
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, nil, err
-		}
-		if info.Size() > 2<<20 {
-			return nil, nil, fmt.Errorf("the JSON is larger than 2 MB")
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, nil, err
-		}
-		body = bytes.NewReader(data)
-	} else {
-		form, formKind, err := fileForm(path, nil)
-		if err != nil {
-			return nil, nil, err
-		}
-		body, kind, target = form, formKind, "/api/v1/validate"
+		return nil, nil, fmt.Errorf("validate takes an e-invoice file (XML or PDF). Invoice JSON is checked when you create from it: eir create %s", filepath.Base(path))
 	}
+	body, kind, err := fileForm(path, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	target := "/api/v1/validate"
 	if rulesAt != "" {
 		target += "?rules_at=" + url.QueryEscape(rulesAt)
 	}
@@ -253,22 +238,37 @@ func (c *client) render(path string) ([]byte, error) {
 	return c.do("POST", "/api/v1/invoices/render", kind, "application/pdf", body)
 }
 
-// convertFile turns an existing e-invoice into another format.
+// convertFile turns an existing file into another format, in two calls: read it, then create the invoice of the answer in the new format.
+// The answer is the one of create, with what the read step found added as "read".
 func (c *client) convertFile(paths []string, format, syntax, source string) (json.RawMessage, *converted, error) {
-	fields := map[string]string{"format": format}
-	if syntax != "" {
-		fields["syntax"] = syntax
-	}
-	if source != "" {
-		fields["source"] = source
-	}
-	body, kind, err := filesForm(paths, fields)
+	was, got, err := c.read(paths, source)
 	if err != nil {
 		return nil, nil, err
 	}
-	res := &converted{}
-	raw, err := c.call("POST", "/api/v1/invoices/convert", kind, body, res)
-	return raw, res, err
+	inv := map[string]json.RawMessage{}
+	if err := json.Unmarshal(got.Invoice, &inv); err != nil {
+		return nil, nil, fmt.Errorf("the read answer has no invoice: %v", err)
+	}
+	delete(inv, "syntax") // a new format is written in its own default syntax, unless one is named
+	inv["format"], _ = json.Marshal(format)
+	if syntax != "" {
+		inv["syntax"], _ = json.Marshal(syntax)
+	}
+	data, _ := json.Marshal(inv)
+	raw, res, err := c.create(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	res.Read.Page = got.Page
+	var read, out map[string]json.RawMessage
+	if json.Unmarshal(was, &read) == nil && json.Unmarshal(raw, &out) == nil {
+		delete(read, "invoice")
+		out["read"], _ = json.Marshal(read)
+		if merged, err := json.Marshal(out); err == nil {
+			raw = merged
+		}
+	}
+	return raw, res, nil
 }
 
 // create makes an e-invoice from invoice JSON.

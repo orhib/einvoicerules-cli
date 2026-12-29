@@ -32,7 +32,7 @@ The commands have the names of the API they call.
 Usage: eir <command> [options]
 
 Invoices:
-  eir validate <file or folder>...     validate invoices (XML or PDF), or invoice JSON before you create from it
+  eir validate <file or folder>...     validate e-invoices (XML or PDF)
   eir read <invoice.xml or .pdf>       print the invoice data as JSON. With an API key also from a PDF without XML,
                                        a scan or photos of the pages: eir read page1.jpg page2.jpg
   eir create <invoice.json>            create an e-invoice from JSON; the format is named in the JSON
@@ -230,7 +230,7 @@ func (a *app) validate(paths []string) int {
 		return a.fail("%v", err)
 	}
 	if len(files) == 0 {
-		return a.fail("No XML or PDF files found. Invoice JSON is validated when you name the file.")
+		return a.fail("No XML or PDF files found.")
 	}
 
 	results := make([]result, len(files))

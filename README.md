@@ -29,7 +29,7 @@ eir validate invoice.xml
 eir validate invoices/            # every XML and PDF in the folder
 eir validate --lang de invoice.pdf
 eir validate --rules-at 2027-03-01 invoice.xml   # with the rules in force on that day
-eir validate invoice.json         # invoice JSON, tested before you create from it
+
 ```
 
 The command was called `check` up to v1.3; that name still works.
@@ -93,7 +93,7 @@ eir convert invoice.xml --to xrechnung --syntax cii
 eir convert invoice.pdf --to xrechnung   # from a PDF without XML, with an API key
 ```
 
-The file is read, written in the new format (`xrechnung`, `peppol`, `zugferd`, `ksef`, `nlcius`, `hr-cius`, `ubl` or `cii`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `read`. This counts as a created document.
+`eir` makes two calls for this: the file is read, then created in the new format (`xrechnung`, `peppol`, `zugferd`, `ksef`, `nlcius`, `hr-cius`, `ubl` or `cii`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `read`. This counts as a created document.
 
 ## Countries, formats and codes
 

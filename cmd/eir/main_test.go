@@ -50,11 +50,13 @@ func setup(t *testing.T) (dir string, calls *atomic.Int32) {
 			io.WriteString(w, `{"source":"scan","invoice":{"number":"7"},"not_read_count":0,"scan":{"level":"checked","review":[],"problems":[]}}`)
 		case r.URL.Path == "/api/v1/invoices/read":
 			io.WriteString(w, `{"syntax":"CII","invoice":{"number":"42"},"not_read_count":3}`)
-		case r.URL.Path == "/api/v1/invoices/convert" && strings.Contains(string(body), `name="source"`):
-			io.WriteString(w, `{"xml":"<FromPages/>","read":{"source":"scan","scan":{"level":"review","review":["number"],"problems":[]}},"totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
-		case r.URL.Path == "/api/v1/invoices/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart") && strings.Contains(string(body), "zugferd"):
+		case r.URL.Path == "/api/v1/invoices/convert": // gone: convert is read, then create
+			w.WriteHeader(404)
+		case r.URL.Path == "/api/v1/invoices/create" && strings.Contains(string(body), `"number":"7"`): // the invoice read from pages
+			io.WriteString(w, `{"xml":"<FromPages/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
+		case r.URL.Path == "/api/v1/invoices/create" && strings.Contains(string(body), `"number":"42"`) && strings.Contains(string(body), "zugferd"):
 			io.WriteString(w, `{"xml":"<CII/>","pdf":"JVBERi1mcm9tLWZpbGU=","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
-		case r.URL.Path == "/api/v1/invoices/convert" && strings.Contains(r.Header.Get("Content-Type"), "multipart"):
+		case r.URL.Path == "/api/v1/invoices/create" && strings.Contains(string(body), `"number":"42"`):
 			io.WriteString(w, `{"xml":"<Peppol/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case r.URL.Path == "/api/v1/validate" && r.URL.Query().Get("rules_at") != "":
 			fmt.Fprintf(w, `{"profiles":[{"name":"Rules of %s"}],"error_count":0,"warning_count":0,"findings":[]}`, r.URL.Query().Get("rules_at"))
@@ -337,7 +339,7 @@ func TestValidateIsTheName(t *testing.T) {
 	f := func(n string) string { return filepath.Join(dir, n) }
 	has(t, eir(t, 0, "", "validate", f("in/ok.xml")), "no errors")
 	has(t, eir(t, 1, "", "validate", f("in")), "2 errors")
-	has(t, eir(t, 0, "", "validate", f("a.json")), "no errors") // invoice JSON, tested without creating a document
+	has(t, eir(t, 2, "", "validate", f("a.json")), "eir create a.json") // invoice JSON is checked by create
 	has(t, eir(t, 0, "", "help"), "eir validate", "eir identifiers check")
 	if strings.Contains(eir(t, 0, "", "help"), "eir check") {
 		t.Fatal("the help still names the old command")
