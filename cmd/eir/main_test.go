@@ -50,8 +50,30 @@ func setup(t *testing.T) (dir string, calls *atomic.Int32) {
 			io.WriteString(w, `{"source":"scan","invoice":{"number":"7"},"not_read_count":0,"scan":{"level":"checked","review":[],"problems":[]}}`)
 		case r.URL.Path == "/api/v1/invoices/read":
 			io.WriteString(w, `{"syntax":"CII","invoice":{"number":"42"},"not_read_count":3}`)
-		case r.URL.Path == "/api/v1/invoices/convert": // gone: convert is read, then create
+		case r.URL.Path == "/api/v1/processes" && r.Method == "GET":
+			io.WriteString(w, `{"data":[{"name":"pdf-to-xrechnung","description":"Supplier PDFs","steps":[{"step":"read"},{"step":"create","format":"xrechnung"},{"step":"render"}],"input":"file"}],"meta":{"count":1}}`)
+		case r.URL.Path == "/api/v1/processes" && r.Method == "POST":
+			w.WriteHeader(201)
+			io.WriteString(w, `{"name":"new-one","description":"","steps":[{"step":"create"}],"input":"invoice"}`)
+		case r.URL.Path == "/api/v1/processes/new-one" && r.Method == "PUT":
 			w.WriteHeader(404)
+			io.WriteString(w, `{"error":"not_found","message":"There is no process with this name."}`)
+		case r.URL.Path == "/api/v1/processes/pdf-to-xrechnung" && r.Method == "PUT" && strings.Contains(string(body), "fly"):
+			w.WriteHeader(422)
+			io.WriteString(w, `{"error":"invalid_request","message":"The process can't be saved as it is.","problems":[{"field":"steps[0]","message":"Each step is an object with step."}]}`)
+		case r.URL.Path == "/api/v1/processes/pdf-to-xrechnung" && (r.Method == "PUT" || r.Method == "GET"):
+			io.WriteString(w, `{"name":"pdf-to-xrechnung","description":"Supplier PDFs","steps":[{"step":"read"},{"step":"create","format":"xrechnung"},{"step":"render"}],"input":"file"}`)
+		case r.URL.Path == "/api/v1/processes/pdf-to-xrechnung" && r.Method == "DELETE":
+			w.WriteHeader(204)
+		case r.URL.Path == "/api/v1/processes/pdf-to-xrechnung/run" && strings.Contains(string(body), "Leitweg"):
+			io.WriteString(w, `{"process":"pdf-to-xrechnung","completed":false,"steps":[{"step":"read","ok":true,"status":200,"result":{"invoice":{"number":"42"},"not_read_count":0}},{"step":"create","ok":false,"status":422,"result":{"error":"invalid_invoice","message":"The invoice breaks the rules listed in findings.","findings":[{"rule":"BR-DE-15","severity":"error","title":"Reference missing","fix":"Add it."}]}}],"skipped":["render"]}`)
+		case r.URL.Path == "/api/v1/processes/pdf-to-xrechnung/run":
+			fmt.Fprintf(w, `{"process":"pdf-to-xrechnung","completed":true,"steps":[{"step":"read","ok":true,"status":200,"result":{"invoice":{"number":"42"},"not_read_count":0,"scan":{"level":"checked","review":[],"problems":[]}}},{"step":"create","ok":true,"status":200,"result":{"xml":"<Made set=%t/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}},{"step":"render","ok":true,"status":200,"result":{"pdf":"JVBERi1wYWdl"}}],"skipped":[]}`, strings.Contains(string(body), "PO-7781"))
+		case r.URL.Path == "/api/v1/processes/checked-read/run":
+			io.WriteString(w, `{"process":"checked-read","completed":true,"steps":[{"step":"validate","ok":true,"status":200,"result":{"profiles":[],"error_count":0,"warning_count":1,"findings":[]}},{"step":"read","ok":true,"status":200,"result":{"invoice":{"number":"42"},"not_read_count":0}}],"skipped":[]}`)
+		case r.URL.Path == "/api/v1/invoices/convert" || strings.HasPrefix(r.URL.Path, "/api/v1/processes/"): // gone, or no such process
+			w.WriteHeader(404)
+			io.WriteString(w, `{"error":"not_found","message":"Unknown."}`)
 		case r.URL.Path == "/api/v1/invoices/create" && strings.Contains(string(body), `"number":"7"`): // the invoice read from pages
 			io.WriteString(w, `{"xml":"<FromPages/>","totals":{"net":"10.00","vat":"1.90","due":"11.90"},"warnings":[]}`)
 		case r.URL.Path == "/api/v1/invoices/create" && strings.Contains(string(body), `"number":"42"`) && strings.Contains(string(body), "zugferd"):
@@ -312,25 +334,21 @@ func TestReadAndFileConversion(t *testing.T) {
 	has(t, eir(t, 0, "", "read", in, in), `"number": "7"`, "Compare it with the original", "The lines add up to 9", "Compare with the original: number, due_date")
 	has(t, eir(t, 0, "", "read", in, in, in, "--json"), `"pages": 3`)
 	has(t, eir(t, 0, "", "read", in, in, "--lang", "de"), "Mit dem Original vergleichen: number, due_date")
-	has(t, eir(t, 0, "", "convert", in, in, "--to", "xrechnung", "--source", "scan", "-o", filepath.Join(dir, "pages.xml")), "pages.xml", "Compare with the original: number")
-	if b, _ := os.ReadFile(filepath.Join(dir, "pages.xml")); string(b) != "<FromPages/>" {
-		t.Fatalf("converted from pages: %q", b)
-	}
-	has(t, eir(t, 2, "", "create", in, "--source", "scan"), "--source goes with --to")
 	has(t, eir(t, 2, "", "create", in, in), "Which file?")
 
-	has(t, eir(t, 0, "", "convert", in, "--to", "zugferd"), "ok.pdf")
-	if b, _ := os.ReadFile(filepath.Join(dir, "in", "ok.pdf")); string(b) != "%PDF-from-file" {
-		t.Fatalf("converted: %q", b)
+	// a file into another format is two steps: read, then create with the format named on the command line
+	data42 := `{"number":"42","format":"xrechnung","syntax":"cii"}` // what eir read prints for the file
+	if got := eir(t, 0, data42, "create", "-", "--format", "zugferd"); got != "%PDF-from-file" {
+		t.Fatalf("read, then create as zugferd: %q", got)
 	}
-	has(t, eir(t, 0, "", "convert", in, "--to", "peppol"), "ok.peppol.xml")
-	if b, _ := os.ReadFile(filepath.Join(dir, "in", "ok.peppol.xml")); string(b) != "<Peppol/>" {
-		t.Fatalf("converted: %q", b)
+	has(t, eir(t, 0, data42, "create", "-", "--format", "peppol", "--syntax", "cii", "-o", filepath.Join(dir, "piped.xml")), "piped.xml")
+	if b, _ := os.ReadFile(filepath.Join(dir, "piped.xml")); string(b) != "<Peppol/>" {
+		t.Fatalf("piped: %q", b)
 	}
-	has(t, eir(t, 2, "x", "convert", "-", "--to", "peppol"), "--to needs a file")
-	has(t, eir(t, 2, "", "create", in, "--to", "peppol"), "eir convert invoice.xml --to zugferd")
-	has(t, eir(t, 2, "", "create", in, "--syntax", "cii"), "--syntax goes with --to")
-	has(t, eir(t, 0, "", "convert", in, "--to", "peppol", "--syntax", "cii", "--force"), "ok.peppol.xml")
+	has(t, eir(t, 2, "{", "create", "-", "--format", "peppol"), "not JSON")
+	for _, old := range [][]string{{"convert", in, "--to", "peppol"}, {"create", in, "--to", "peppol"}, {"convert", in}} {
+		has(t, eir(t, 2, "", old...), "eir read invoice.xml | eir create - --format zugferd", "eir process run")
+	}
 	has(t, eir(t, 0, "", "check", in, "--rules-at", "2027-03-01"), "Rules of 2027-03-01")
 }
 
@@ -369,4 +387,46 @@ func TestData(t *testing.T) {
 	has(t, eir(t, 0, "", "identifiers", "check", "iban", "DE75", "5121"), "well formed", "checksum")
 	has(t, eir(t, 1, "", "identifiers", "check", "iban", "DE00"), "Too short.")
 	eir(t, 2, "", "identifiers", "iban", "DE00")
+}
+
+func TestProcesses(t *testing.T) {
+	dir, _ := setup(t)
+	f := func(n string) string { return filepath.Join(dir, n) }
+	has(t, eir(t, 2, "", "process", "list"), "eir login")
+	t.Setenv("EIR_KEY", "eir_good")
+	has(t, eir(t, 0, "", "process"), "pdf-to-xrechnung", "read, create, render", "takes a file", "Supplier PDFs")
+	has(t, eir(t, 0, "", "process", "show", "pdf-to-xrechnung"), `"name": "pdf-to-xrechnung"`)
+	os.WriteFile(f("p.json"), []byte(`{"name":"pdf-to-xrechnung","steps":["read","create","render"]}`), 0o644)
+	has(t, eir(t, 0, "", "process", "save", f("p.json")), "pdf-to-xrechnung saved: read, create, render")
+	os.WriteFile(f("new.json"), []byte(`{"name":"new-one","steps":["create"]}`), 0o644)
+	has(t, eir(t, 0, "", "process", "save", f("new.json")), "new-one saved: create") // not there yet: created
+	os.WriteFile(f("bad.json"), []byte(`{"name":"pdf-to-xrechnung","steps":["fly"]}`), 0o644)
+	has(t, eir(t, 2, "", "process", "save", f("bad.json")), "can't be saved", "steps[0]")
+	has(t, eir(t, 2, "", "process", "save", f("in/ok.xml")), "is not a process")
+	has(t, eir(t, 0, "", "process", "delete", "pdf-to-xrechnung"), "deleted")
+	has(t, eir(t, 2, "", "process", "run", "pdf-to-xrechnung"), "Usage: eir process")
+
+	// a run writes what its steps made, beside the file or into the folder of -o
+	out := f("out")
+	os.Mkdir(out, 0o755)
+	in := f("in/ok.xml")
+	has(t, eir(t, 0, "", "process", "run", "pdf-to-xrechnung", in, "-o", out, "--set", `{"order_reference":"PO-7781"}`),
+		"read", "create", "ok.xml", "amount due 11.90", "render", "ok.page.pdf", "Read from the pages and checked")
+	if b, _ := os.ReadFile(filepath.Join(out, "ok.xml")); string(b) != "<Made set=true/>" {
+		t.Fatalf("made: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(out, "ok.page.pdf")); string(b) != "%PDF-page" {
+		t.Fatalf("page: %q", b)
+	}
+	has(t, eir(t, 0, "", "process", "run", "pdf-to-xrechnung", in, "-o", out), "already exists")
+	has(t, eir(t, 0, "", "process", "run", "pdf-to-xrechnung", in), "is the file you sent", "ok.page.pdf") // never over the input
+	has(t, eir(t, 2, "", "process", "run", "pdf-to-xrechnung", in, "--set", "{"), "--set is not JSON")
+	has(t, eir(t, 2, "", "process", "run", "pdf-to-xrechnung", in, "-o", f("nowhere")), "is not a folder")
+	// a failed step: what it said, what did not run, and the exit code of an invalid invoice
+	os.WriteFile(f("leitweg.xml"), []byte("<Invoice>Leitweg</Invoice>"), 0o644)
+	has(t, eir(t, 1, "", "process", "run", "pdf-to-xrechnung", f("leitweg.xml")), "breaks the rules", "BR-DE-15", "render  not run")
+	has(t, eir(t, 1, "", "process", "run", "pdf-to-xrechnung", f("leitweg.xml"), "--json"), `"completed": false`)
+	// nothing made: the invoice data is the result
+	has(t, eir(t, 0, "", "process", "run", "checked-read", in), "validate  0 errors, 1 warnings", `"number": "42"`)
+	has(t, eir(t, 2, "", "process", "run", "none", in), "Unknown.")
 }

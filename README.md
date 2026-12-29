@@ -86,14 +86,42 @@ The page shows the invoice as it is in the file; nothing is checked or rewritten
 
 ## Turn an invoice into another format
 
+Two steps, read and create, joined by a pipe:
+
 ```sh
-eir convert xrechnung.xml --to zugferd   # writes xrechnung.pdf
-eir convert invoice.xml --to peppol      # writes invoice.peppol.xml
-eir convert invoice.xml --to xrechnung --syntax cii
-eir convert invoice.pdf --to xrechnung   # from a PDF without XML, with an API key
+eir read xrechnung.xml | eir create - --format zugferd -o invoice.pdf
+eir read invoice.xml | eir create - --format xrechnung --syntax cii -o invoice.cii.xml
+eir read invoice.pdf | eir create - --format xrechnung -o invoice.xml   # from a PDF without XML, with an API key
 ```
 
-`eir` makes two calls for this: the file is read, then created in the new format (`xrechnung`, `peppol`, `zugferd`, `ksef`, `nlcius`, `hr-cius`, `ubl` or `cii`) and checked against that format's rules. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs#fields) is not carried over; `--json` shows both under `read`. This counts as a created document.
+`--format` writes that format (`xrechnung`, `peppol`, `zugferd`, `ksef`, `nlcius`, `hr-cius`, `ubl` or `cii`) whatever the JSON names. Totals are calculated again, and data outside the [JSON fields](https://einvoicerules.com/docs/reference#Invoice) is not carried over; `eir read --json` lists it. The created invoice counts as a document.
+
+## Processes
+
+A process is a list of steps saved in your account under a name. Define it once, then run it with one call for every invoice. It needs an API key.
+
+```json
+{
+  "name": "pdf-to-xrechnung",
+  "description": "Supplier PDFs into XRechnung, with a readable copy",
+  "steps": [
+    {"step": "read"},
+    {"step": "create", "format": "xrechnung", "set": {"buyer_reference": "04011000-12345-06"}},
+    {"step": "render"}
+  ]
+}
+```
+
+```sh
+eir process save process.json            # creates it, or replaces the one with that name
+eir process list
+eir process show pdf-to-xrechnung
+eir process run pdf-to-xrechnung invoice.pdf
+eir process run pdf-to-xrechnung invoice.pdf -o out/ --set '{"order_reference": "PO-7781"}'
+eir process delete pdf-to-xrechnung
+```
+
+The steps are `read`, `create`, `validate` and `render`, and each must take what the one before gives; [the docs](https://einvoicerules.com/docs/processes) have the rules. A run writes what its steps made beside the file, or into the folder of `-o`: the e-invoice of `create` (`invoice.xml`, or `invoice.pdf` for ZUGFeRD) and the page of `render` (`invoice.page.pdf`). A process that makes no file prints the invoice data. `--set` gives invoice fields for this one run. When a step fails, the run stops there and says why; the exit code is 1 for an invalid invoice.
 
 ## Countries, formats and codes
 

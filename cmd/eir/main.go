@@ -37,9 +37,16 @@ Invoices:
                                        a scan or photos of the pages: eir read page1.jpg page2.jpg
   eir create <invoice.json>            create an e-invoice from JSON; the format is named in the JSON
   eir render <invoice.xml>             save the e-invoice as a PDF a person can read, with the XML attached
-  eir convert <file> --to <format>     turn an invoice into another format: xrechnung, peppol, zugferd, ksef,
-                                       nlcius, hr-cius, ubl or cii. Takes every file read takes.
   eir rule <rule ID>                   explain a rule, such as BR-DE-15
+
+A file into another format is two steps: eir read invoice.xml | eir create - --format zugferd -o invoice.pdf
+
+Processes (saved lists of steps that run with one call; these need an API key):
+  eir process list                     your saved processes
+  eir process show <name>              one process as JSON
+  eir process save <process.json>      save a process, or replace the one with that name
+  eir process delete <name>            remove a process
+  eir process run <name> <file>...     run it on a file, or on invoice JSON if it starts with create
 
 Countries, formats and codes (these need an API key; a free one is enough):
   eir countries [code]                 the countries we follow, or everything on one: eir countries de
@@ -66,11 +73,15 @@ Options:
   --from, --to      deadlines: first and last day (YYYY-MM-DD)
   --since <day>     changes: only changes from that day on
   --search <text>   codes: only codes whose code or name contains the text
-  --syntax <s>      convert: ubl or cii, for the formats that have both (xrechnung, nlcius)
-  --source <s>      read, convert: auto (default: the XML of the file, else its pages), xml (never the
-                    pages) or scan (always the pages). Pages are read by a language model.
-  -o <file>         read, create, render, convert: where to write the file, or - for standard output
-  --force           read, create, render, convert: overwrite an existing file
+  --format <f>      create: write this format, whatever the JSON names: xrechnung, peppol, zugferd, ksef,
+                    nlcius, hr-cius, ubl or cii
+  --syntax <s>      create: ubl or cii, for the formats that have both (xrechnung, nlcius)
+  --source <s>      read: auto (default: the XML of the file, else its pages), xml (never the pages)
+                    or scan (always the pages). Pages are read by a language model.
+  --set <json>      process run: invoice fields for this run, laid over the ones saved in the process
+  -o <file>         read, create, render: where to write the file, or - for standard output.
+                    process run: the folder to write the files into
+  --force           read, create, render, process run: overwrite an existing file
 
 Exit codes: 0 no errors, 1 an invoice has errors or an identifier is not well formed, 2 something could not be done.
 
@@ -90,6 +101,7 @@ type app struct {
 	output         string
 	rulesAt, to    string
 	syntax, source string
+	format, set    string
 	from, since    string
 	search         string
 	next           bool
@@ -112,6 +124,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	fs.StringVar(&a.rulesAt, "rules-at", "", "")
 	fs.StringVar(&a.to, "to", "", "")
 	fs.StringVar(&a.syntax, "syntax", "", "")
+	fs.StringVar(&a.format, "format", "", "")
+	fs.StringVar(&a.set, "set", "", "")
 	fs.StringVar(&a.source, "source", "", "")
 	fs.StringVar(&a.from, "from", "", "")
 	fs.StringVar(&a.since, "since", "", "")
@@ -168,11 +182,13 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return a.render(rest)
 	case "create":
 		if a.to != "" {
-			return a.fail("--to turns a file into another format. For example: eir convert invoice.xml --to zugferd")
+			return a.fail(noConvert)
 		}
-		return a.convert(rest, "create")
-	case "convert": // without --to it creates from JSON, as it did until v1.4
-		return a.convert(rest, "convert")
+		return a.create(rest)
+	case "convert": // a command until v1.5
+		return a.fail(noConvert)
+	case "process", "processes":
+		return a.process(rest)
 	case "rule":
 		return a.rule(rest)
 	case "login":
@@ -207,6 +223,10 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 	}
 	return a.fail("Unknown command %q. Run \"eir help\" to see all commands.", cmd)
 }
+
+const noConvert = "eir convert and --to are gone: the API has no convert step. A file into another format is two steps:\n" +
+	"  eir read invoice.xml | eir create - --format zugferd -o invoice.pdf\n" +
+	"or one call to a process you saved: eir process run <name> invoice.xml"
 
 func (a *app) fail(format string, v ...any) int {
 	fmt.Fprintf(a.err, format+"\n", v...)
@@ -382,18 +402,9 @@ func (a *app) printFindings(findings []finding) {
 	}
 }
 
-func (a *app) convert(args []string, cmd string) int {
-	if a.source != "" && a.to == "" {
-		return a.fail("--source goes with --to: it says where a file's invoice is taken from.")
-	}
-	if len(args) < 1 || (len(args) > 1 && a.to == "") { // several files are the pages of one invoice
-		if cmd == "convert" {
-			return a.fail("Which file? For example: eir convert invoice.xml --to zugferd")
-		}
+func (a *app) create(args []string) int {
+	if len(args) != 1 {
 		return a.fail("Which file? For example: eir create invoice.json")
-	}
-	if a.syntax != "" && a.to == "" {
-		return a.fail("--syntax goes with --to. In JSON, name it in the field syntax.")
 	}
 	var data []byte
 	var err error
@@ -405,8 +416,19 @@ func (a *app) convert(args []string, cmd string) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	if a.to != "" && args[0] == "-" {
-		return a.fail("--to needs a file. For example: eir convert invoice.xml --to zugferd")
+	if a.format != "" || a.syntax != "" { // the format on the command line wins over the one in the JSON
+		inv := map[string]json.RawMessage{}
+		if err := json.Unmarshal(data, &inv); err != nil {
+			return a.fail("The invoice is not JSON: %v", err)
+		}
+		if a.format != "" {
+			delete(inv, "syntax") // a new format is written in its own default syntax, unless one is named
+			inv["format"], _ = json.Marshal(a.format)
+		}
+		if a.syntax != "" {
+			inv["syntax"], _ = json.Marshal(a.syntax)
+		}
+		data, _ = json.Marshal(inv)
 	}
 	target := a.output
 	if target == "" {
@@ -414,13 +436,10 @@ func (a *app) convert(args []string, cmd string) int {
 		if args[0] != "-" {
 			ext := ".xml"
 			var in struct{ Format string }
-			if a.to == "zugferd" || (a.to == "" && json.Unmarshal(data, &in) == nil && in.Format == "zugferd") {
+			if json.Unmarshal(data, &in) == nil && in.Format == "zugferd" {
 				ext = ".pdf"
 			}
 			target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + ext
-			if target == args[0] { // invoice.xml into another XML format: invoice.peppol.xml
-				target = strings.TrimSuffix(args[0], filepath.Ext(args[0])) + "." + a.to + ext
-			}
 		}
 	}
 	if target != "-" && !a.force && !a.asJSON { // before the call, so it doesn't use up a document
@@ -428,13 +447,7 @@ func (a *app) convert(args []string, cmd string) int {
 			return a.fail(a.t("%s already exists. Use --force to overwrite it, or -o to choose another name."), clean(target))
 		}
 	}
-	var raw json.RawMessage
-	var res *converted
-	if a.to != "" {
-		raw, res, err = a.api.convertFile(args, a.to, a.syntax, a.source)
-	} else {
-		raw, res, err = a.api.create(data)
-	}
+	raw, res, err := a.api.create(data)
 	if err != nil {
 		var e *apiError
 		if !errors.As(err, &e) {
@@ -474,7 +487,6 @@ func (a *app) convert(args []string, cmd string) int {
 	fmt.Fprintf(a.out, "%s %s\n    %s\n", a.green("✓"), a.bold(clean(target)),
 		fmt.Sprintf(a.t("Net %s, VAT %s, amount due %s"), clean(res.Totals.Net), clean(res.Totals.VAT), clean(res.Totals.Due)))
 	a.printFindings(res.Warnings)
-	a.printPage(res.Read.Page)
 	return exitOK
 }
 

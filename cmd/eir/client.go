@@ -47,9 +47,6 @@ type pageInfo struct {
 }
 
 type converted struct {
-	Read struct {
-		Page *pageInfo `json:"scan"`
-	} `json:"-"` // filled by convertFile from the read step
 	XML    string `json:"xml"`
 	PDF    []byte `json:"pdf"` // base64 in the answer; only for the format zugferd
 	Totals struct {
@@ -123,7 +120,7 @@ func (c *client) call(method, path, contentType string, body io.Reader, into any
 	return data, nil
 }
 
-// do sends one request and returns the body of a 200 answer as it is.
+// do sends one request and returns the body of a 2xx answer as it is.
 func (c *client) do(method, path, contentType, accept string, body io.Reader) ([]byte, error) {
 	req, err := http.NewRequest(method, c.base+path, body)
 	if err != nil {
@@ -147,7 +144,7 @@ func (c *client) do(method, path, contentType, accept string, body io.Reader) ([
 	if err != nil {
 		return nil, &networkError{err}
 	}
-	if res.StatusCode != http.StatusOK {
+	if res.StatusCode < 200 || res.StatusCode > 299 {
 		e := &apiError{}
 		if json.Unmarshal(data, e) == nil {
 			e.Raw = data
@@ -236,39 +233,6 @@ func (c *client) render(path string) ([]byte, error) {
 		return nil, err
 	}
 	return c.do("POST", "/api/v1/invoices/render", kind, "application/pdf", body)
-}
-
-// convertFile turns an existing file into another format, in two calls: read it, then create the invoice of the answer in the new format.
-// The answer is the one of create, with what the read step found added as "read".
-func (c *client) convertFile(paths []string, format, syntax, source string) (json.RawMessage, *converted, error) {
-	was, got, err := c.read(paths, source)
-	if err != nil {
-		return nil, nil, err
-	}
-	inv := map[string]json.RawMessage{}
-	if err := json.Unmarshal(got.Invoice, &inv); err != nil {
-		return nil, nil, fmt.Errorf("the read answer has no invoice: %v", err)
-	}
-	delete(inv, "syntax") // a new format is written in its own default syntax, unless one is named
-	inv["format"], _ = json.Marshal(format)
-	if syntax != "" {
-		inv["syntax"], _ = json.Marshal(syntax)
-	}
-	data, _ := json.Marshal(inv)
-	raw, res, err := c.create(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	res.Read.Page = got.Page
-	var read, out map[string]json.RawMessage
-	if json.Unmarshal(was, &read) == nil && json.Unmarshal(raw, &out) == nil {
-		delete(read, "invoice")
-		out["read"], _ = json.Marshal(read)
-		if merged, err := json.Marshal(out); err == nil {
-			raw = merged
-		}
-	}
-	return raw, res, nil
 }
 
 // create makes an e-invoice from invoice JSON.
