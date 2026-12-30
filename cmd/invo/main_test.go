@@ -31,7 +31,7 @@ func setup(t *testing.T) (dir string, calls *atomic.Int32) {
 		}
 		body, _ := io.ReadAll(r.Body)
 		switch {
-		case r.URL.Path == "/v1/usage":
+		case r.URL.Path == "/v1/account/usage":
 			io.WriteString(w, `{"plan":"free","used":3,"quota":100,"remaining":97}`)
 		case strings.HasPrefix(r.URL.Path, "/v1/rules/"):
 			fmt.Fprintf(w, `{"id":"BR-DE-15","slug":"BR-DE-15","title":"T-%s","summary":"S","fix":"F"}`, r.Header.Get("Accept-Language"))

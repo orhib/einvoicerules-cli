@@ -253,6 +253,6 @@ func (c *client) rule(id string) (json.RawMessage, *ruleInfo, error) {
 
 func (c *client) usage() (json.RawMessage, *usageInfo, error) {
 	u := &usageInfo{}
-	raw, err := c.call("GET", "/v1/usage", "", nil, u)
+	raw, err := c.call("GET", "/v1/account/usage", "", nil, u)
 	return raw, u, err
 }

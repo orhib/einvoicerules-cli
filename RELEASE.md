@@ -1,3 +1,5 @@
+`invo usage` reads the new address `/v1/account/usage`; the old one is gone, so update from 2.0.0.
+
 **The tool is now called `invo`** (the product was renamed to InvoLayer, https://involayer.com). It replaces `eir`, which called an address that no longer answers.
 
 - The command is `invo`, the key variable `INVO_KEY`, the saved key lives in the folder `invo` of your config folder: run `invo login` once.
